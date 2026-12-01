@@ -1,3 +1,60 @@
 spring:
   application:
     name: issue-tracker
+  profiles:
+    default: local
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/issue_tracker}
+    username: ${DB_USERNAME:issue_tracker}
+    # The password is in application-local.yaml (gitignored) or the DB_PASSWORD variable.
+    password: ${DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Tables come from the Flyway migrations; Hibernate only checks that the entities match.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        type:
+          # Timestamps are LocalDateTime values that already are UTC: pass them to the database as
+          # they are. (hibernate.jdbc.time_zone would shift them by the offset of this machine.)
+          java_time_use_direct_jdbc: true
+  flyway:
+    locations: classpath:db/migration
+app:
+  # Address of the web app: the links in emails lead there.
+  frontend-url: ${FRONTEND_URL:http://localhost:5173}
+  security:
+    # Secret. Set it in application-local.yaml or the JWT_SECRET variable (at least 32 bytes).
+    jwt-secret: ${JWT_SECRET:}
+    access-token-lifetime: 15m
+    refresh-token-lifetime: 30d
+    cookie-secure: true
+  accounts:
+    # How long the emailed links work.
+    verification-link-lifetime: 24h
+    reset-link-lifetime: 1h
+    # This many wrong passwords lock an email for the lock duration.
+    max-failed-sign-ins: 5
+    lock-duration: 15m
+  limits:
+    sign-in-per-ip: 30
+    sign-in-window: 15m
+    sign-up-per-email: 5
+    mail-per-email: 5
+    account-per-ip: 20
+  mail:
+    from: ${MAIL_FROM:Issue Tracker <no-reply@localhost>}
+---
+# Development settings (no secrets here).
+spring:
+  config:
+    activate:
+      on-profile: local
+app:
+  security:
+    # The local server speaks plain http.
+    cookie-secure: false
+  mail:
+    # Without an SMTP server, emails are written to this folder (gitignored: it holds working links).
+    outbox-dir: ./mail-outbox

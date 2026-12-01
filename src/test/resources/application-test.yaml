@@ -1,0 +1,13 @@
+# Integration tests. The password and the signing key come from application-local.yaml.
+# The test database is emptied and migrated again on every run.
+spring:
+  datasource:
+    url: ${TEST_DB_URL:jdbc:postgresql://localhost:5432/issue_tracker_test}
+  flyway:
+    clean-disabled: false
+app:
+  limits:
+    sign-in-per-ip: 1000
+    account-per-ip: 1000
+  mail:
+    outbox-dir: target/test-outbox

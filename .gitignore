@@ -4,6 +4,10 @@ target/
 !**/src/main/**/target/
 !**/src/test/**/target/
 application-local.yml
+application-local.yaml
+*.local.sql
+logs/
+mail-outbox/
 
 ### STS ###
 .apt_generated

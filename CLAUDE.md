@@ -1,0 +1,174 @@
+# Workspace Task & Issue Tracker - Backend
+
+Java / Spring Boot backend of a multi-tenant task and issue tracker: REST API, PostgreSQL, JWT authentication.
+This repo is the backend only. The frontend is a separate React + TypeScript project at `../IssueTrackerSite`.
+It calls this backend for accounts; the rest still runs against its in-memory mock API, which the backend has to replace without the pages changing.
+
+## Working rules
+
+- When something is unclear, ask questions and wait for the answers before implementing, so everything is clarified up front. Do not guess.
+- Only implement what is described in the request. Do not add features, endpoints or options on your own.
+- Keep manual corrections I make to files. Never overwrite or "tidy" them.
+- Before a larger change, give feedback or a short plan first and wait for my answer. Mention frontend implications when a change affects an endpoint, a payload or the schema.
+- Do not read or commit secrets (`application-local.yaml`, credentials or token files).
+- Build shared pieces (utils, error handling, security checks) once and reuse them.
+- Code changes follow the `implement-update` skill (`.claude/skills/implement-update/SKILL.md`), which ends with a review by the `java-code-review` skill.
+
+## Stack
+
+- Java 25, Spring Boot 4 (Web MVC, Data JPA, Security, Validation, Mail), Maven wrapper (`mvnw`; no global Maven)
+- PostgreSQL 13+ (installed locally; managed with DataGrip), Flyway for migrations
+- Log4j2 (Spring's default Logback is excluded), Lombok
+
+Commands (PowerShell, from the project root):
+
+```
+.\mvnw.cmd compile
+.\mvnw.cmd test
+.\mvnw.cmd spring-boot:run
+```
+
+The application needs the database `issue_tracker`, the tests need `issue_tracker_test` (emptied on every run).
+Both are owned by the role `issue_tracker`; `db-setup.local.sql` (gitignored) creates them. The password and
+the JWT signing key are in `application-local.yaml`. Tests run with the profiles `local,test` (set in `pom.xml`).
+
+## Layout
+
+Base package `me.yavor.issuetracker`:
+
+| Package | Content |
+|---|---|
+| `utils.exceptions` | `BaseException`, business and technical exceptions, `ExceptionLogger` |
+| `utils.threading` | `EnhancedThread`, `LockManager` |
+| `utils.general` | `DateUtils` |
+| `data.enums` | All enums of the application, such as `TokenPurpose` and `ErrorCode` |
+| `data.entities.<area>` | JPA entities (scanned by `ProjectConfiguration`) |
+| `data.repositories.<area>` | Spring Data repositories (enabled by `ProjectConfiguration`) |
+| `data.dtos.<area>` | Request and response records; `data.dtos.error` is the error body |
+| `data.services.<feature>` | Controller and service(s) of a feature: `auth`, `account`, `mail`; `security` holds the filter chain and JWT beans, refresh cookie, token hashing and rate limiter; its `properties` sub-package has the `@ConfigurationProperties` records of accounts, limits and tokens |
+| `web` | `ApiExceptionHandler` |
+
+Logging is configured in `src/main/resources/log4j2.xml`: console and daily files in `./logs`.
+
+## Using the utils
+
+- **Configuration:** settings go in `application.yaml` and are read through typed `@ConfigurationProperties` records; secrets go in `application-local.yaml` (gitignored) or environment variables.
+- **Exceptions:** throw a `BusinessException` subclass for an expected failure caused by the request (logged at INFO) and a `TechnicalException` subclass for a fault of the system (logged at ERROR). Log with `ExceptionLogger.logException`. `ApiExceptionHandler` maps `InvalidInputException` (400, with field), `UnauthenticatedException` (401), `ResourceNotFoundException` (404) and `TooManyRequestsException` (429); a new kind gets its mapping there.
+- **Logging:** use a Log4j2 logger per class (`LogManager.getLogger(...)`). Never log passwords, tokens, or personal data. Every error reaches the log files: `ApiExceptionHandler` and `SecurityErrorHandler` log refused requests (one INFO line without request content), `EnhancedThread` logs everything its task throws, and a default handler in `IssueTrackerApplication` covers other threads.
+- **Threads:** run background work in an `EnhancedThread`, never in a plain `Thread`.
+- **Concurrency:** see [Locking](#locking).
+- **Time:** `DateUtils.now()` is UTC. Never call `LocalDateTime.now()` without a zone.
+
+## Locking
+
+`utils.threading.LockManager` makes work on the same object run one request after another; other objects are not affected. Inject it (constructor), never create one with `new`.
+
+**When:** an operation reads an object and then changes it based on what it read, and another request could change that object in between. A single atomic SQL statement (`consume`, `markUsed`, the login attempt upsert) needs no lock for itself.
+
+**How:**
+
+```java
+lockManager.lock(User.class, userId);           // before the try block and before the transaction
+try {
+    transaction.executeWithoutResult(status -> change(userId));   // reads again, then writes
+} finally {
+    lockManager.markAsCompleted(User.class, userId);  // after the commit
+}
+```
+
+Rules:
+
+1. Lock **before** the transaction starts and complete **after** it ended. Never lock inside a `@Transactional` method: the commit would come after the lock is free, and a waiting request would hold a database connection. Use a `TransactionTemplate`, or call a transactional method of another bean.
+2. Read the data **under the lock**. A value read before it (to learn the id, for example) may be outdated.
+3. Call `lock` outside the `try`, `markAsCompleted` in `finally`.
+4. Everyone who changes an object uses the **same class and key**, or they do not exclude each other.
+5. Pass all ids of one class in one call (they are taken in a fixed order). Code that locks several classes always takes them in the same order, so two requests cannot block each other.
+6. A thread may lock what it already holds, and completes it once per lock. Only the holding thread can complete a lock.
+7. A refusal that must keep its database changes returns a result from the transaction and throws after it (see `SessionService.refresh`): an exception inside a `TransactionTemplate` rolls back.
+8. Do not wait for another request or another thread that needs the same lock while holding it.
+
+Waiting is limited to 10 seconds; then a `LockTimeoutException` is thrown (HTTP 409), and nothing of that call stays locked.
+
+Keys used for accounts:
+
+| Operation | Key (`User.class`) |
+|---|---|
+| Sign-in, refresh, sign-out, password reset, email confirmation | user id |
+| Sign-up, resend of the confirmation | normalised email |
+| Sign-in with an unknown email (same timing as an account) | normalised email |
+
+The id and email keys do not exclude each other. The lock works for **one application instance** only and does not cover changes made directly in the database; several instances need database row locks instead.
+
+## Database
+
+- `src/main/resources/db/migration/V1__init.sql` is the source of truth for tables, field names and rules (`../IssueTrackerSite/docs/schema.sql` is a copy: update it when this file changes). Its header lists everything Java must validate: read it before writing a service.
+- Flyway runs the migrations. Until something is deployed there is only `V1__init.sql`, edited in place; after an edit, drop and recreate the local database. Once there is data worth keeping, freeze `V1` and add `V2` onwards.
+- Hibernate never changes tables: `ddl-auto: validate`.
+- Timestamps are plain `timestamp` holding UTC. Entities use `LocalDateTime` from `DateUtils.now()`, passed through unchanged (`hibernate.type.java_time_use_direct_jdbc`). Do **not** set `hibernate.jdbc.time_zone`: it shifts the values. Defaults use `now() AT TIME ZONE 'utc'`. `issues.due_date` is a `date`.
+- Ids are UUIDv7 (`@UuidGenerator(style = VERSION_7)`).
+- `citext` and database enum columns need `columnDefinition` (enums also `@JdbcTypeCode(SqlTypes.NAMED_ENUM)`). Compare emails normalised to lower case.
+
+## Tenant isolation
+
+Shared schema; every workspace-owned table carries `workspace_id`.
+
+1. Every query filters by workspace (`@TenantId` or `findByIdAndWorkspaceId`). Never load a row by its bare id.
+2. Services check that linked rows belong to the same workspace (and section).
+3. Row-level security in the schema is an optional safety net.
+
+A row of another workspace is reported as not found.
+
+## API contract with the frontend
+
+The mock in `../IssueTrackerSite/src/api` is the specification: each function documents its endpoint, permission and validation in a comment, and `../IssueTrackerSite/src/types/index.ts` gives the response shapes (camelCase JSON).
+
+| Area | Frontend file | Endpoints |
+|---|---|---|
+| Accounts (built) | `auth.ts` | `/auth/sign-in`, `/auth/refresh`, `/auth/sign-out`, `/auth/sign-up`, `/auth/verify-email...`, `/auth/password-reset...`, `GET /me` |
+| Invitations | `invitations.ts` | `/workspaces/{id}/invitations...`, `/invitations/{token}...`, `/me/invitations...` |
+| Workspaces | `workspaces.ts`, `workspace.ts` | `POST /workspaces`, `/workspaces/{id}` settings, roles, members |
+| Role members | `roleMembers.ts` | `.../roles/{roleId}/members`, member candidates |
+| Sections and board | `index.ts`, `settings.ts` | `/me`, sections, pins, board, statuses, section settings, categories |
+| Issues | `issues.ts` | `/workspaces/{id}/issues/by-key/{key}`, issue patch, completion, comments, attachments |
+
+All paths are under `/api`. The frontend (`src/api/http.ts`, `serverSession.ts`) forwards `/api` to port 8080 through the Vite dev server, keeps the access token in memory and calls `POST /api/auth/refresh` one at a time, because a refresh token works once.
+
+Errors: 401 not signed in, 403 forbidden, 404 not found, 400/422 invalid input (with the name of the field when one field is at fault), 409 for a lost uniqueness race. Messages must be safe to show to the user. ISO timestamps are sent with a trailing `Z`.
+
+## Authentication
+
+- Accounts are global: one per email, usable in every workspace. No workspace owns credentials.
+- Sign-up creates an account that cannot sign in until the emailed link confirms the address. Confirming needs the account's password too (`POST /api/auth/verify-email/{token}` with `{password}`; wrong ones count towards the sign-in lock), so nobody can register another person's address and wait for the click. Accepting an invitation also confirms it. Confirmation links last 24 hours, reset links 1 hour, invitations 7 days; all single use; only token hashes are stored.
+- Sign-up, resend and password reset give the same answer for known and unknown emails.
+- Five wrong passwords lock an email for 15 minutes (also for unknown emails); limit per IP too. Sign-up needs rate limits and probably a CAPTCHA.
+- Passwords: 10 to 72 characters, hashed with bcrypt or argon2.
+- Sessions: a 15-minute JWT access token (HS256, `sub` = user id) in the response, sent back as `Authorization: Bearer`; a 30-day refresh token in an httpOnly, SameSite=Strict cookie limited to `/api/auth`, stored hashed and replaced on every use. A used token that comes back revokes the session. A password reset revokes every session.
+- Everything under `/api/auth` is public; every other path needs a token. Take the user id from the verified token only.
+- Emails go to `./mail-outbox` locally (gitignored) and over SMTP once `spring.mail.host` is set.
+- Link lifetimes and the sign-in lock are set under `app.accounts`, rate limits under `app.limits` in `application.yaml`; the numbers above are the defaults. The frontend states the link lifetimes in its own texts (`ForgotPasswordPage`, `SignUpPage`), so change both together.
+- Rate limits per IP are in memory (one instance). Behind a proxy, forwarded headers must be configured or every request has the proxy address.
+- Emailed links are never returned by the API.
+
+## Authorization and product rules
+
+- Roles are workspace-wide, with scope WORKSPACE or SECTION; each grants permissions from a fixed catalog. The keys must match `../IssueTrackerSite/src/utils/permissions.ts`. The backend is the real enforcement.
+- Input limits must match `../IssueTrackerSite/src/utils/limits.ts`.
+- Creating a workspace also creates, in one transaction, the default roles, the owner's membership and a first section `General` (key `GEN`). At most 5 owned workspaces per account.
+- The Owner role cannot be changed, deleted or handed out. A section keeps at least one member who can manage roles. "View members" is granted with any other member permission.
+- Issue ids are section key + per-section number (`IT-152`). Moving an issue to another section gives it a new number. Old section keys keep resolving.
+- No status state machine. "Done" (`completed_at`, `completed_by`) is a flag separate from status.
+- Descriptions are editor JSON (never HTML): validate node types and links. Attachments: allow-listed types (no SVG or HTML), 10 MB, check the real content, download through short-lived signed URLs.
+- Every state-changing request writes an audit log entry.
+
+## Conventions
+
+- Controllers handle HTTP only; rules live in services; repositories only query.
+- Name an injected object after its type (`userRepository`, `sessionService`, `lockManager`), not after what it holds (`users`).
+- Enums go into `data.enums`, not next to the class that uses them.
+- No nested classes: every class, record, interface and enum has its own file, package-private when only its package uses it. Test configuration may stay nested in its test.
+- Repository interfaces extend `JpaRepository` and need no `@Repository`: `@EnableJpaRepositories` registers them.
+- Constructor injection through Lombok `@RequiredArgsConstructor` on `final` fields; write a constructor by hand only when it does more than assign them.
+- A DTO that carries a password or a token overrides `toString`.
+- Integration tests (`src/test/java`) run against the real test database through MockMvc.
+- Validate every input on the server, even if the frontend already did.
+- DTOs for requests and responses; entities are not serialized.

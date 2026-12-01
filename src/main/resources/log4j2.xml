@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration>
+    <Properties>
+        <Property name="filename">./logs</Property>
+    </Properties>
+
+    <Appenders>
+        <Console name="Console" target="SYSTEM_OUT">
+            <PatternLayout disableAnsi="false"
+                           pattern="%d{HH:mm:ss.SSS} %highlight{%-5level}{ERROR=red, INFO=green, TRACE=blue} %style{${sys:PID}}{magenta} [%15.15t] %style{%-40.40C{1.}}{cyan} : %msg%n"/>
+        </Console>
+
+        <!-- The current day goes to issue-tracker.log; older days are kept as log-yyyy-MM-dd-N.log. -->
+        <RollingFile name="file"
+                     fileName="${filename}/issue-tracker.log"
+                     filePattern="${filename}/log-%d{yyyy-MM-dd}-%i.log"
+                     append="true">
+            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss} %F:%L [%t] %p - %m%n"/>
+            <Policies>
+                <TimeBasedTriggeringPolicy/>
+                <SizeBasedTriggeringPolicy size="100 MB"/>
+            </Policies>
+        </RollingFile>
+    </Appenders>
+
+    <Loggers>
+        <!-- includeLocation: needed so that %F:%L and %C are filled in by asynchronous loggers. -->
+        <AsyncLogger name="exceptions" level="all" additivity="false" includeLocation="true">
+            <AppenderRef ref="file"/>
+            <AppenderRef ref="Console"/>
+        </AsyncLogger>
+
+        <AsyncRoot level="info" includeLocation="true">
+            <AppenderRef ref="file"/>
+            <AppenderRef ref="Console"/>
+        </AsyncRoot>
+    </Loggers>
+</Configuration>
