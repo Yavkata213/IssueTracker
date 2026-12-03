@@ -42,10 +42,10 @@ Base package `me.yavor.issuetracker`:
 | `utils.threading` | `EnhancedThread`, `LockManager` |
 | `utils.general` | `DateUtils` |
 | `data.enums` | All enums of the application, such as `TokenPurpose` and `ErrorCode` |
-| `data.entities.<area>` | JPA entities (scanned by `ProjectConfiguration`) |
+| `data.entities.<area>` | JPA entities (scanned by `ProjectConfiguration`); areas `account`, `workspace` |
 | `data.repositories.<area>` | Spring Data repositories (enabled by `ProjectConfiguration`) |
 | `data.dtos.<area>` | Request and response records; `data.dtos.error` is the error body |
-| `data.services.<feature>` | Controller and service(s) of a feature: `auth`, `account`, `mail`; `security` holds the filter chain and JWT beans, refresh cookie, token hashing and rate limiter; its `properties` sub-package has the `@ConfigurationProperties` records of accounts, limits and tokens |
+| `data.services.<feature>` | Controller and service(s) of a feature: `auth`, `account`, `mail`, `workspace`, `audit` (audit log writer); `security` holds the filter chain and JWT beans, refresh cookie, token hashing and rate limiter; its `properties` sub-package has the `@ConfigurationProperties` records of accounts, limits and tokens |
 | `web` | `ApiExceptionHandler` |
 
 Logging is configured in `src/main/resources/log4j2.xml`: console and daily files in `./logs`.
@@ -53,7 +53,7 @@ Logging is configured in `src/main/resources/log4j2.xml`: console and daily file
 ## Using the utils
 
 - **Configuration:** settings go in `application.yaml` and are read through typed `@ConfigurationProperties` records; secrets go in `application-local.yaml` (gitignored) or environment variables.
-- **Exceptions:** throw a `BusinessException` subclass for an expected failure caused by the request (logged at INFO) and a `TechnicalException` subclass for a fault of the system (logged at ERROR). Log with `ExceptionLogger.logException`. `ApiExceptionHandler` maps `InvalidInputException` (400, with field), `UnauthenticatedException` (401), `ResourceNotFoundException` (404) and `TooManyRequestsException` (429); a new kind gets its mapping there.
+- **Exceptions:** throw a `BusinessException` subclass for an expected failure caused by the request (logged at INFO) and a `TechnicalException` subclass for a fault of the system (logged at ERROR). Log with `ExceptionLogger.logException`. `ApiExceptionHandler` maps `InvalidInputException` (400, with field), `UnauthenticatedException` (401), `ForbiddenException` (403), `ResourceNotFoundException` (404) and `TooManyRequestsException` (429); a new kind gets its mapping there.
 - **Logging:** use a Log4j2 logger per class (`LogManager.getLogger(...)`). Never log passwords, tokens, or personal data. Every error reaches the log files: `ApiExceptionHandler` and `SecurityErrorHandler` log refused requests (one INFO line without request content), `EnhancedThread` logs everything its task throws, and a default handler in `IssueTrackerApplication` covers other threads.
 - **Threads:** run background work in an `EnhancedThread`, never in a plain `Thread`.
 - **Concurrency:** see [Locking](#locking).
@@ -94,6 +94,8 @@ Keys used for accounts:
 | Operation | Key (`User.class`) |
 |---|---|
 | Sign-in, refresh, sign-out, password reset, email confirmation | user id |
+| Workspace creation | user id |
+| Workspace settings, roles, role assignment | workspace id (`Workspace.class`, through `WorkspaceChanges.run`) |
 | Sign-up, resend of the confirmation | normalised email |
 | Sign-in with an unknown email (same timing as an account) | normalised email |
 
@@ -102,7 +104,7 @@ The id and email keys do not exclude each other. The lock works for **one applic
 ## Database
 
 - `src/main/resources/db/migration/V1__init.sql` is the source of truth for tables, field names and rules (`../IssueTrackerSite/docs/schema.sql` is a copy: update it when this file changes). Its header lists everything Java must validate: read it before writing a service.
-- Flyway runs the migrations. Until something is deployed there is only `V1__init.sql`, edited in place; after an edit, drop and recreate the local database. Once there is data worth keeping, freeze `V1` and add `V2` onwards.
+- Flyway runs the migrations. Until something is deployed there is only `V1__init.sql`, edited in place. In development (`app.database.rebuild-on-migration-change`, set under the `local` profile in `application.yaml`) a changed, already applied migration empties the local database and migrates again at start (`DevelopmentMigrationStrategy`; only for a database on this machine; a new `V2` is applied and keeps the data). The database itself is created once with `db-setup.local.sql`; the tests clean `issue_tracker_test` on their own. Once there is data worth keeping, freeze `V1` and add `V2` onwards.
 - Hibernate never changes tables: `ddl-auto: validate`.
 - Timestamps are plain `timestamp` holding UTC. Entities use `LocalDateTime` from `DateUtils.now()`, passed through unchanged (`hibernate.type.java_time_use_direct_jdbc`). Do **not** set `hibernate.jdbc.time_zone`: it shifts the values. Defaults use `now() AT TIME ZONE 'utc'`. `issues.due_date` is a `date`.
 - Ids are UUIDv7 (`@UuidGenerator(style = VERSION_7)`).
@@ -126,8 +128,9 @@ The mock in `../IssueTrackerSite/src/api` is the specification: each function do
 |---|---|---|
 | Accounts (built) | `auth.ts` | `/auth/sign-in`, `/auth/refresh`, `/auth/sign-out`, `/auth/sign-up`, `/auth/verify-email...`, `/auth/password-reset...`, `GET /me` |
 | Invitations | `invitations.ts` | `/workspaces/{id}/invitations...`, `/invitations/{token}...`, `/me/invitations...` |
-| Workspaces | `workspaces.ts`, `workspace.ts` | `POST /workspaces`, `/workspaces/{id}` settings, roles, members |
-| Role members | `roleMembers.ts` | `.../roles/{roleId}/members`, member candidates |
+| Audit log | (no frontend page yet) | `GET /workspaces/{id}/audit-log?before=&limit=` (built): newest first, needs `workspace.sections.audit.view`, `{entries, nextBefore}` |
+| Workspaces | `workspaces.ts`, `workspace.ts` | Built: `POST /workspaces`, `GET /workspaces`, `GET /workspaces/{id}/settings`, `PATCH /workspaces/{id}` (name, slug, default role, `removeLogo`; a logo upload waits for file storage), `POST /workspaces/{id}/roles`, `PUT` and `DELETE .../roles/{roleId}`, `GET .../members?search&roleId&sectionId&status&sort&page&size` (paged members table; no invited rows and no sections yet, `lastActiveAt` is never written yet) |
+| Role members | `roleMembers.ts` | Built: `GET .../roles/{roleId}/members`, `GET .../roles/{roleId}/member-candidates?search=`, `PUT .../members/{userId}/role` with `{roleId}`, `DELETE .../roles/{roleId}/members/{userId}` (back to the default role) |
 | Sections and board | `index.ts`, `settings.ts` | `/me`, sections, pins, board, statuses, section settings, categories |
 | Issues | `issues.ts` | `/workspaces/{id}/issues/by-key/{key}`, issue patch, completion, comments, attachments |
 
@@ -153,12 +156,14 @@ Errors: 401 not signed in, 403 forbidden, 404 not found, 400/422 invalid input (
 
 - Roles are workspace-wide, with scope WORKSPACE or SECTION; each grants permissions from a fixed catalog. The keys must match `../IssueTrackerSite/src/utils/permissions.ts`. The backend is the real enforcement.
 - Input limits must match `../IssueTrackerSite/src/utils/limits.ts`.
-- Creating a workspace also creates, in one transaction, the default roles, the owner's membership and a first section `General` (key `GEN`). At most 5 owned workspaces per account.
+- Creating a workspace also creates, in one transaction, the roles Owner (all workspace permissions, system role) and Member (only `workspace.sections.view`, the default role), the owner's membership and an audit entry. No section: people create sections. At most 5 owned workspaces per account.
+- Section roles belong to one section (`roles.section_id`); a new section gets a system role Member (`section.view`, `issue.create`, `issue.comment`, `issue.move`) as `default_role_id`. A person sees a section with `workspace.sections.view` or a section role with `section.view`; without a section role they have the default role's permissions, an explicit role replaces them. `workspace.sections.edit` allows configuring every section, not issue work.
+- The database enforces basic limits (lengths, not null, formats, ranges) with CHECK constraints; a violation (SQLSTATE 23514, 23502, 22001) becomes a 400 in `ApiExceptionHandler`. Services still validate with clear messages.
 - The Owner role cannot be changed, deleted or handed out. A section keeps at least one member who can manage roles. "View members" is granted with any other member permission.
 - Issue ids are section key + per-section number (`IT-152`). Moving an issue to another section gives it a new number. Old section keys keep resolving.
 - No status state machine. "Done" (`completed_at`, `completed_by`) is a flag separate from status.
 - Descriptions are editor JSON (never HTML): validate node types and links. Attachments: allow-listed types (no SVG or HTML), 10 MB, check the real content, download through short-lived signed URLs.
-- Every state-changing request writes an audit log entry.
+- Every state-changing request writes an audit log entry in the same transaction (`AuditLogService`). It holds general facts only: who, what, which object, when, plus short changed values in `details`; never long user content (descriptions, comments: their version history is a separate feature, built with issues) and never personal data. The client address is stored but not returned. Permission checks of workspace features go through `WorkspaceAccess.require` (non-member: 404, missing permission: 403).
 
 ## Conventions
 

@@ -29,21 +29,28 @@
 --
 -- Kept in the database (cheap, and the last line of defence for any writer):
 --   primary keys, plain foreign keys, NOT NULL, enums, business unique
---   constraints (races cannot be prevented in Java alone), simple CHECKs.
+--   constraints (races cannot be prevented in Java alone), simple CHECKs: text is not blank and
+--   not longer than the limit of the frontend (IssueTrackerSite/src/utils/limits.ts), numbers
+--   are in range, colours are #RRGGBB. Java checks the same limits first, to give a message
+--   that names the field; a CHECK that fires anyway is answered with a plain HTTP 400.
 --
 -- Validated in the Java application, NOT in the database:
 --   * a referenced row belongs to the same workspace (and the same section where
 --     it says so): issues.status_id, issue_categories.category_id, section_members,
 --     issue_assignees, comment replies, notifications, invitations, roles
 --   * role scope: workspace_members and invitations use WORKSPACE roles,
---     section_members use SECTION roles, role_permissions pairs a role and a
---     permission of the same scope
+--     section_members use SECTION roles OF THAT SECTION (roles.section_id),
+--     role_permissions pairs a role and a permission of the same scope
 --   * a section member is a member of the workspace; an issue assignee is a
 --     member of the issue's section; a reply belongs to the same issue
 --   * a section's new key is not an old_key of another section (section_key_history)
 --   * the workspace owner has a workspace_members row with the Owner role; the Owner
 --     role cannot be edited, deleted or handed out; workspaces.default_role_id points
---     to a WORKSPACE-scope role of the same workspace and that role cannot be deleted
+--     to a WORKSPACE-scope role of the same workspace and that role cannot be deleted;
+--     sections.default_role_id points to a role of that section and cannot be deleted either
+--   * visibility: a person sees a section when they hold workspace.sections.view or are a
+--     member whose role has section.view. Someone who sees a section without a section role
+--     has the permissions of the section's default (Member) role there
 --   * a section always keeps at least one member who can manage roles
 --   * removing a workspace member also removes their section memberships and issue
 --     assignments (no database cascade ties these together)
@@ -89,7 +96,11 @@ CREATE TABLE users (
     last_login_at       timestamp,                     -- global; per-workspace activity is workspace_members.last_active_at
     -- NULL until the owner of the address opened the emailed link (sign-up), or set at creation
     -- when the account came from an invitation link. Sign-in is refused while it is NULL.
-    email_verified_at   timestamp
+    email_verified_at   timestamp,
+    CHECK (length(email) BETWEEN 3 AND 254),
+    CHECK (password_hash <> ''),
+    CHECK (btrim(display_name) <> '' AND length(display_name) <= 80),
+    CHECK (length(avatar_url) <= 2048)
 );
 
 -- Links in emails: confirm the address after sign-up (valid 24 hours) and choose a new password
@@ -130,13 +141,14 @@ CREATE TABLE login_attempts (
     email         citext      PRIMARY KEY,
     failed_count  integer     NOT NULL DEFAULT 0,
     locked_until  timestamp,
-    updated_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+    updated_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK (failed_count >= 0)
 );
 
 -- Created by the signed-in person (POST /workspaces), who becomes the owner. In ONE transaction the
--- backend also creates: the default roles and their permissions (Owner, Co-admin, People manager,
--- Member; section roles Admin, Agent, Member, Viewer), the owner's membership with the Owner role, and
--- a first section "General" (key GEN) with the statuses To do (default), In progress and Done.
+-- backend also creates the two workspace roles Owner (every workspace permission) and Member (the
+-- default role of new members: workspace.sections.view) and the owner's membership with the Owner
+-- role. No section, status or section role exists yet: people create those themselves.
 CREATE TABLE workspaces (
     id               uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     name             text        NOT NULL,
@@ -146,36 +158,90 @@ CREATE TABLE workspaces (
     owner_id         uuid        NOT NULL REFERENCES users (id),
     logo_url         text,                             -- uploaded logo (PNG/JPG, square, >= 128 px, <= 2 MB); the UI shows the first letter when empty
     default_role_id  uuid,                             -- WORKSPACE-scope role of new members; the foreign key is added after `roles`
-    created_at       timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+    created_at       timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK (btrim(name) <> '' AND length(name) <= 60),
+    CHECK (length(logo_url) <= 2048)
 );
 
 -- Permission catalog: seed data, one list for both scopes. The keys are part of the contract
--- with the frontend (src/utils/permissions.ts).
+-- with the frontend (src/utils/permissions.ts) and of the PermissionKey enum in Java.
+-- `category` is the heading the role editor groups the permissions under; `sort_order` orders the
+-- list inside a scope (categories appear in the order of their first permission).
 CREATE TABLE permissions (
     id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     key          text        NOT NULL UNIQUE,   -- e.g. 'issue.edit', 'section.settings.edit', 'workspace.members.view'
     name         text        NOT NULL,          -- label in the role editor, e.g. 'Edit issues'
     scope        role_scope  NOT NULL,
-    description  text
+    category     text        NOT NULL,          -- e.g. 'Issues', 'Users'
+    sort_order   integer     NOT NULL,
+    description  text,
+    CHECK (key ~ '^[a-z]+(\.[a-z]+)+$' AND length(key) <= 60),
+    CHECK (btrim(name) <> '' AND length(name) <= 80),
+    CHECK (btrim(category) <> '' AND length(category) <= 40),
+    CHECK (length(description) <= 300),
+    UNIQUE (scope, sort_order)
 );
+
+-- Workspace permissions (roles of scope WORKSPACE: global, they apply in the whole workspace).
+-- "View members" comes with every other workspace.members.* permission and "View all sections" with
+-- every other workspace.sections.* permission; Java applies this when a role is saved.
+INSERT INTO permissions (key, name, scope, category, sort_order, description) VALUES
+    ('workspace.sections.view',        'View all sections',             'WORKSPACE', 'Sections',  1,  'See every section and its issues without being a member of it. Implied by every other section permission. Without a section role the person has the permissions of the section''s default role.'),
+    ('workspace.sections.create',      'Create sections',               'WORKSPACE', 'Sections',  2,  'Create new sections, each with its own issues and roles.'),
+    ('workspace.sections.edit',        'Edit any section',              'WORKSPACE', 'Sections',  3,  'Configure any section: settings, statuses, categories, roles and members. Does not allow working on issues.'),
+    ('workspace.sections.delete',      'Delete sections',               'WORKSPACE', 'Sections',  4,  'Delete sections. Owners can restore them.'),
+    ('workspace.sections.audit.view',  'View any section''s audit log', 'WORKSPACE', 'Sections',  5,  'Open the audit log of any section.'),
+    ('workspace.members.view',         'View members',                  'WORKSPACE', 'Users',     6,  'See the member list with status and roles. Implied by every other user permission.'),
+    ('workspace.members.create',       'Create users',                  'WORKSPACE', 'Users',     7,  'Create accounts and send invites or temporary passwords.'),
+    ('workspace.members.edit',         'Edit users',                    'WORKSPACE', 'Users',     8,  'Change another person''s name and email.'),
+    ('workspace.members.deactivate',   'Deactivate users',              'WORKSPACE', 'Users',     9,  'Deactivate and reactivate accounts. Their issues and comments stay.'),
+    ('workspace.members.roles.assign', 'Assign roles',                  'WORKSPACE', 'Users',     10, 'Change the workspace role and the section roles of a member.'),
+    ('workspace.members.invite',       'Invite users',                  'WORKSPACE', 'Users',     11, 'Invite people to the workspace by email.'),
+    ('workspace.members.remove',       'Remove users',                  'WORKSPACE', 'Users',     12, 'Remove a member from the workspace.'),
+    ('workspace.settings.edit',        'Edit workspace settings',       'WORKSPACE', 'Workspace', 13, 'Change the name, logo, URL and default role of the workspace.'),
+    ('workspace.settings.roles',       'Manage workspace roles',        'WORKSPACE', 'Workspace', 14, 'Create, edit and delete workspace roles.');
+
+-- Section permissions (roles of scope SECTION: every section has its own roles).
+-- "View the section" comes with every other section permission; Java applies this when a role is saved.
+INSERT INTO permissions (key, name, scope, category, sort_order, description) VALUES
+    ('section.view',              'View the section',          'SECTION', 'Access',                1,  'See the section, its board and its issues. Implied by every other section permission.'),
+    ('issue.create',              'Create issues',             'SECTION', 'Issues',                2,  'Create new issues in the section.'),
+    ('issue.edit',                'Edit issues',               'SECTION', 'Issues',                3,  'Edit issue title, description and priority.'),
+    ('issue.comment',             'Comment on issues',         'SECTION', 'Issues',                4,  'Add comments to issues.'),
+    ('issue.move',                'Change issue status',       'SECTION', 'Issues',                5,  'Move issues between statuses.'),
+    ('issue.assign.self',         'Assign issues to self',     'SECTION', 'Issues',                6,  'Assign unassigned issues to yourself.'),
+    ('issue.assign.others',       'Assign issues to others',   'SECTION', 'Issues',                7,  'Assign issues to other members. Includes assigning to yourself.'),
+    ('issue.delete',              'Delete issues',             'SECTION', 'Issues',                8,  'Delete issues. Admins can restore them.'),
+    ('section.settings.edit',     'Edit section settings',     'SECTION', 'Section configuration', 9,  'Change the name, key, icon and description of the section.'),
+    ('section.categories.manage', 'Manage categories',         'SECTION', 'Section configuration', 10, 'Create, edit, archive and delete categories.'),
+    ('section.statuses.manage',   'Manage statuses',           'SECTION', 'Section configuration', 11, 'Create, reorder, rename, recolour and remove the statuses of the board.'),
+    ('section.audit.view',        'View the audit log',        'SECTION', 'Section configuration', 12, 'Open the audit log of the section: who changed what, and when.'),
+    ('section.members.manage',    'Manage members and roles',  'SECTION', 'Section members',       13, 'Edit the roles of the section and who has them.');
 
 -- =====================================================================
 -- WORKSPACE-SPECIFIC TABLES
 -- =====================================================================
 
--- One table for workspace roles and section roles (scope column). Roles belong to the
--- workspace, not to a section: a section role like "Agent" is the same role in every section.
+-- One table for workspace roles and section roles (scope column).
+--   WORKSPACE roles are global: they belong to the workspace and apply in all of it.
+--   SECTION roles are specific to one section (section_id): "Agent" of one section is a different
+--   role from "Agent" of another, with its own permissions and members.
 CREATE TABLE roles (
     id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id  uuid        NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
     scope         role_scope  NOT NULL,
+    section_id    uuid,                                  -- set for SECTION roles only; the foreign key is added after `sections`
     name          text        NOT NULL,
     description   text,
-    is_system     boolean     NOT NULL DEFAULT false,   -- built-in (the Owner role, Admin/Member/Viewer section roles): cannot be deleted
-    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+    is_system     boolean     NOT NULL DEFAULT false,   -- built-in (the Owner role, the Member role of a section): cannot be deleted
+    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK ((scope = 'WORKSPACE' AND section_id IS NULL) OR (scope = 'SECTION' AND section_id IS NOT NULL)),
+    CHECK (btrim(name) <> '' AND length(name) <= 40),
+    CHECK (length(description) <= 200)
 );
--- name is unique per workspace and scope, ignoring case
-CREATE UNIQUE INDEX uq_roles_name ON roles (workspace_id, scope, lower(name));
+-- name is unique among the workspace roles of a workspace and among the roles of a section, ignoring case
+CREATE UNIQUE INDEX uq_roles_workspace_name ON roles (workspace_id, lower(name))  WHERE section_id IS NULL;
+CREATE UNIQUE INDEX uq_roles_section_name   ON roles (section_id, lower(name))    WHERE section_id IS NOT NULL;
 
 ALTER TABLE workspaces ADD FOREIGN KEY (default_role_id) REFERENCES roles (id);
 
@@ -213,11 +279,21 @@ CREATE TABLE sections (
     icon           text        NOT NULL DEFAULT 'folder',   -- one of 24 Material icon names; validated against an allow-list in the app
     description    text,
     issue_counter  integer     NOT NULL DEFAULT 0,          -- last issue number handed out; take the next with UPDATE ... RETURNING
+    -- The section's "Member" role, created with the section. Whoever can see the section but has no
+    -- section role of their own has its permissions. Java: a SECTION role of this section; cannot be deleted.
+    default_role_id uuid       REFERENCES roles (id),
     created_by     uuid        REFERENCES users (id) ON DELETE SET NULL,
     created_at     timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
     updated_at     timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
-    UNIQUE (workspace_id, key)
+    UNIQUE (workspace_id, key),
+    CHECK (btrim(name) <> '' AND length(name) <= 60),
+    CHECK (length(description) <= 280),
+    CHECK (btrim(icon) <> '' AND length(icon) <= 40),
+    CHECK (issue_counter >= 0)
 );
+
+-- uq_roles_section_name (above) also serves the lookup of the roles of a section and this cascade.
+ALTER TABLE roles ADD FOREIGN KEY (section_id) REFERENCES sections (id) ON DELETE CASCADE;
 
 -- Old keys keep working: IT-152 -> new key resolves through this table. A row is added when a
 -- key changes and removed when a section takes its old key back. Small table, so there is no
@@ -252,7 +328,10 @@ CREATE TABLE statuses (
     color         text,                                -- #RRGGBB; the UI falls back to grey for anything else
     position      integer     NOT NULL,                -- column order on the board
     is_default    boolean     NOT NULL DEFAULT false,  -- status given to newly created issues
-    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK (btrim(name) <> '' AND length(name) <= 40),
+    CHECK (color ~ '^#[0-9A-Fa-f]{6}$'),
+    CHECK (position >= 0)
 );
 -- name is unique per section, ignoring case ("Done" and "done" are the same status);
 -- this index also serves every lookup of the statuses of a section
@@ -269,7 +348,10 @@ CREATE TABLE categories (
     color         text,                                -- #RRGGBB, as for statuses
     show_on_cards boolean     NOT NULL DEFAULT true,   -- show the category chip on board cards
     is_archived   boolean     NOT NULL DEFAULT false,  -- hidden from new issues; existing issues keep it
-    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK (btrim(name) <> '' AND length(name) <= 40),
+    CHECK (length(description) <= 200),
+    CHECK (color ~ '^#[0-9A-Fa-f]{6}$')
 );
 -- name is unique per section, ignoring case; also serves every lookup of the categories of a section
 CREATE UNIQUE INDEX uq_categories_name ON categories (section_id, lower(name));
@@ -295,7 +377,10 @@ CREATE TABLE issues (
     completed_at       timestamp,
     completed_by       uuid           REFERENCES users (id) ON DELETE SET NULL,
     UNIQUE (section_id, number),                       -- also the lookup for /issues/IT-142
-    CHECK (completed_at IS NOT NULL OR completed_by IS NULL)
+    CHECK (completed_at IS NOT NULL OR completed_by IS NULL),
+    CHECK (number > 0),
+    CHECK (btrim(title) <> '' AND length(title) <= 200),
+    CHECK (effort_hours <= 999)
 );
 -- the board and the table view: all issues of a section, by column and order
 CREATE INDEX idx_issues_board ON issues (section_id, status_id, board_position);
@@ -344,7 +429,8 @@ CREATE TABLE issue_comments (
     parent_comment_id  uuid        REFERENCES issue_comments (id) ON DELETE CASCADE,   -- Java: same issue, and itself a top-level comment
     body               text        NOT NULL,       -- at most 5000 characters (checked in Java)
     created_at         timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
-    edited_at          timestamp
+    edited_at          timestamp,
+    CHECK (btrim(body) <> '' AND length(body) <= 5000)
 );
 CREATE INDEX idx_issue_comments_issue  ON issue_comments (issue_id, created_at);   -- the comment list of an issue
 -- Needed by the ON DELETE CASCADE above: without it, deleting an issue with many comments
@@ -361,13 +447,16 @@ CREATE TABLE attachments (
     uploaded_by    uuid        REFERENCES users (id) ON DELETE SET NULL,
     file_name      text        NOT NULL,
     content_type   text        NOT NULL,           -- from the allow-list, checked against the real content
-    size_bytes     bigint      NOT NULL CHECK (size_bytes >= 0),
+    size_bytes     bigint      NOT NULL CHECK (size_bytes BETWEEN 0 AND 10485760),   -- at most 10 MB
     storage_key    text        NOT NULL,           -- location in object storage
     -- true: an image shown inside the description (the document refers to it by id);
     -- false: a file card above the text. Unreferenced inline images are deleted when the
     -- description is saved.
     is_inline      boolean     NOT NULL DEFAULT false,
-    created_at     timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+    created_at     timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK (btrim(file_name) <> '' AND length(file_name) <= 255),
+    CHECK (btrim(content_type) <> '' AND length(content_type) <= 255),
+    CHECK (btrim(storage_key) <> '' AND length(storage_key) <= 1024)
 );
 CREATE INDEX idx_attachments_issue ON attachments (issue_id);
 
@@ -383,7 +472,9 @@ CREATE TABLE presets (
     group_by      text,                                           -- e.g. 'status'; validated against an allow-list in Java
     share_token   uuid             NOT NULL DEFAULT gen_random_uuid() UNIQUE,   -- the share link; the UNIQUE index is its lookup
     created_at    timestamp        NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
-    updated_at    timestamp        NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+    updated_at    timestamp        NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK (btrim(name) <> '' AND length(name) <= 120),
+    CHECK (length(group_by) <= 40)
 );
 CREATE INDEX idx_presets_owner ON presets (workspace_id, owner_id);   -- the preset list of a user
 
@@ -399,7 +490,8 @@ CREATE TABLE notifications (
     issue_id      uuid        REFERENCES issues (id) ON DELETE CASCADE,   -- Java: same workspace
     payload       jsonb,
     read_at       timestamp,
-    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK (btrim(type) <> '' AND length(type) <= 50)
 );
 CREATE INDEX idx_notifications_inbox  ON notifications (user_id, workspace_id, created_at DESC);          -- the Inbox list
 CREATE INDEX idx_notifications_unread ON notifications (user_id, workspace_id) WHERE read_at IS NULL;      -- the unread badge in the sidebar
@@ -425,7 +517,8 @@ CREATE TABLE invitations (
     created_at    timestamp         NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
     accepted_at   timestamp,
     accepted_by   uuid              REFERENCES users (id) ON DELETE SET NULL,   -- Java: the account's email equals invitations.email
-    CHECK (status <> 'PENDING' OR role_id IS NOT NULL)
+    CHECK (status <> 'PENDING' OR role_id IS NOT NULL),
+    CHECK (length(email) BETWEEN 3 AND 254)
 );
 -- one open invitation per email and workspace
 CREATE UNIQUE INDEX uq_invitations_pending ON invitations (workspace_id, email) WHERE status = 'PENDING';
@@ -445,9 +538,11 @@ CREATE TABLE workspace_audit_log (
     target_id     uuid,
     details       jsonb,
     ip_address    inet,
-    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK (btrim(action) <> '' AND length(action) <= 100),
+    CHECK (btrim(target_type) <> '' AND length(target_type) <= 30)
 );
-CREATE INDEX idx_workspace_audit_log ON workspace_audit_log (workspace_id, created_at DESC);   -- the Audit log page
+CREATE INDEX idx_workspace_audit_log ON workspace_audit_log (workspace_id, id DESC);   -- the Audit log page (newest first, paged by id)
 
 -- Section-level events: issue changes, status/category config, section settings and members.
 CREATE TABLE section_audit_log (
@@ -462,7 +557,10 @@ CREATE TABLE section_audit_log (
     field         text,
     old_value     jsonb,
     new_value     jsonb,
-    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK (btrim(action) <> '' AND length(action) <= 100),
+    CHECK (btrim(entity_type) <> '' AND length(entity_type) <= 30),
+    CHECK (length(field) <= 60)
 );
 CREATE INDEX idx_section_audit_log ON section_audit_log (section_id, created_at DESC);   -- the section Audit log
 -- (Add an index on issue_id when a page needs the history of one issue from this table.)

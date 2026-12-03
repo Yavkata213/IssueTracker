@@ -50,6 +50,13 @@ Read `CLAUDE.md`, the changed files in full (not only the diff hunks), their cal
 - Exceptions: right `BusinessException` / `TechnicalException` subclass, mapped in `ApiExceptionHandler`, never swallowed.
 - `CLAUDE.md` and the yaml files still describe reality.
 
+**Readability and code quality**
+- Imports: no fully qualified class name inside code or query strings (JPQL `select new a.b.C(...)`); no wildcard or unused imports. Report each occurrence, also in files the update did not touch, as a pre-existing problem.
+- Names that hide intent, abbreviations, booleans that do not read as a question, magic numbers and repeated literals.
+- Methods that do more than one thing, nesting deeper than two levels, methods longer than a screen, duplicated logic.
+- Comments that repeat the code or are no longer true, commented-out code, stray `TODO`s and debug output.
+- Inconsistent member order or style compared with the neighbouring classes.
+
 **Tests**
 - New behaviour and its failure paths (no permission, other workspace, bad input) are covered, and the assertions would fail if the behaviour broke.
 

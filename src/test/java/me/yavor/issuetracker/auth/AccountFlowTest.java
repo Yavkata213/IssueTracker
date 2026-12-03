@@ -7,12 +7,8 @@ import me.yavor.issuetracker.utils.logging.LogCapture;
 import me.yavor.issuetracker.utils.threading.LockManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -56,22 +52,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /** The account endpoints against a real PostgreSQL database (profile "test"). */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(AccountFlowTest.CleanDatabase.class)
 class AccountFlowTest {
     private static final String PASSWORD = "Correct-Horse-2026";
     private static final Path OUTBOX = Path.of("target/test-outbox");
-
-    /** Every run starts from an empty database with the current migration. */
-    @TestConfiguration
-    static class CleanDatabase {
-        @Bean
-        FlywayMigrationStrategy cleanThenMigrate() {
-            return flyway -> {
-                flyway.clean();
-                flyway.migrate();
-            };
-        }
-    }
 
     @Autowired
     private MockMvc mvc;

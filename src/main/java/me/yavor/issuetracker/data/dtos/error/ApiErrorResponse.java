@@ -9,8 +9,8 @@ import me.yavor.issuetracker.data.enums.ErrorCode;
  * @param message safe to show to the user
  * @param field   the form field at fault, or null
  */
-public record ErrorResponse(ErrorCode code, String message, String field) {
-    public ErrorResponse(ErrorCode code, String message) {
+public record ApiErrorResponse(ErrorCode code, String message, String field) {
+    public ApiErrorResponse(ErrorCode code, String message) {
         this(code, message, null);
     }
 }

@@ -30,6 +30,17 @@ Write the code a senior Java developer would be willing to maintain for years. F
 - No mutable static state; singletons that hold state are thread-safe.
 - Lombok on entities without `@Data` (generated `equals`, `hashCode` and `toString` are unsafe there).
 
+**Readability and code quality** (the code is read far more often than it is written)
+- Imports: every class used is imported at the top of the file. Never write a fully qualified name inside code, and not in a query string either (JPQL `select new a.b.C(...)`): use an interface projection with aliases, or another construct that needs no class name. If two classes share a simple name, rename ours instead of qualifying one of them. No wildcard imports, no unused imports.
+- Names say what a thing is or does (`membership`, `requireActive`), not how (`data`, `tmp`, `handle`). A boolean reads like a question (`isActive`, `hasPermission`). Avoid abbreviations and one-letter names, except short loop or lambda variables and JPQL aliases.
+- A method does one thing at one level of detail. Prefer early returns over nesting deeper than two levels. Split a method when it needs a comment to explain its parts, or when it no longer fits on one screen.
+- No magic numbers or repeated string literals: a named constant, defined once, near its use.
+- Comments and Javadoc explain why and state the contract (what a caller may rely on, what is thrown); they never repeat the code. Remove comments that have become untrue.
+- Order members the same way in every class: constants, fields, constructors, public methods, then private helpers in the order they are called.
+- One blank line between methods and between logical blocks; no commented-out code, no `TODO` without a reason; no debug output.
+- Prefer the simplest construct: records for data, `List.of`/streams only where they read better than a loop, `Optional` chains no longer than two calls.
+- Keep the style of the surrounding code; do not reformat lines you did not change.
+
 **Robustness**
 - Validate all input on the server; limits match the frontend `utils/limits.ts`.
 - Every workspace-owned query carries the workspace id; check permission before reading or writing; take the user from the token.

@@ -3,7 +3,7 @@ package me.yavor.issuetracker.data.services.security;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
-import me.yavor.issuetracker.data.dtos.error.ErrorResponse;
+import me.yavor.issuetracker.data.dtos.error.ApiErrorResponse;
 import me.yavor.issuetracker.data.enums.ErrorCode;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -30,7 +30,7 @@ public class SecurityErrorHandler implements AuthenticationEntryPoint, AccessDen
     public void commence(HttpServletRequest request, HttpServletResponse response, AuthenticationException exception)
             throws IOException {
         logger.info("Request refused: not signed in ({})", exception.getClass().getSimpleName());
-        write(response, HttpStatus.UNAUTHORIZED, new ErrorResponse(ErrorCode.UNAUTHENTICATED, "Please sign in."));
+        write(response, HttpStatus.UNAUTHORIZED, new ApiErrorResponse(ErrorCode.UNAUTHENTICATED, "Please sign in."));
     }
 
     @Override
@@ -38,10 +38,10 @@ public class SecurityErrorHandler implements AuthenticationEntryPoint, AccessDen
             throws IOException {
         logger.info("Request refused: no permission");
         write(response, HttpStatus.FORBIDDEN,
-                new ErrorResponse(ErrorCode.FORBIDDEN, "You do not have permission to do this."));
+                new ApiErrorResponse(ErrorCode.FORBIDDEN, "You do not have permission to do this."));
     }
 
-    private void write(HttpServletResponse response, HttpStatus status, ErrorResponse body) throws IOException {
+    private void write(HttpServletResponse response, HttpStatus status, ApiErrorResponse body) throws IOException {
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");

@@ -51,10 +51,17 @@ spring:
   config:
     activate:
       on-profile: local
+  flyway:
+    # Needed for the rebuild set under app.database below.
+    clean-disabled: false
 app:
   security:
     # The local server speaks plain http.
     cookie-secure: false
+  database:
+    # A changed, already applied migration (V1 is edited in place for now) empties the local database and
+    # migrates again instead of stopping the start. Never set this outside a development machine.
+    rebuild-on-migration-change: true
   mail:
     # Without an SMTP server, emails are written to this folder (gitignored: it holds working links).
     outbox-dir: ./mail-outbox
