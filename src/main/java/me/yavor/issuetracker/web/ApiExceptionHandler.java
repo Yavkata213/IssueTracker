@@ -63,7 +63,10 @@ public class ApiExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiErrorResponse> handleInvalidBody(MethodArgumentNotValidException exception) {
         FieldError error = exception.getBindingResult().getFieldError();
-        logger.info("Request refused: invalid field {}", error == null ? "unknown" : error.getField());
+        String field = error == null
+                ? "unknown"
+                : error.getField();
+        logger.info("Request refused: invalid field {}", field);
 
         return respond(HttpStatus.BAD_REQUEST, error == null
                 ? new ApiErrorResponse(ErrorCode.VALIDATION, "The request is not valid.")
@@ -136,7 +139,9 @@ public class ApiExceptionHandler {
                         status.value(), exception.getClass().getSimpleName());
             }
 
-            ErrorCode code = status.value() == HttpStatus.NOT_FOUND.value() ? ErrorCode.NOT_FOUND : ErrorCode.VALIDATION;
+            ErrorCode code = status.value() == HttpStatus.NOT_FOUND.value()
+                    ? ErrorCode.NOT_FOUND
+                    : ErrorCode.VALIDATION;
 
             return ResponseEntity.status(status).body(new ApiErrorResponse(code, "The request could not be handled."));
         }

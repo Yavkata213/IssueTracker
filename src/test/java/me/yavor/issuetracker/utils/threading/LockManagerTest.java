@@ -96,7 +96,9 @@ class LockManagerTest {
         int[] counter = {0};
         List<CompletableFuture<Void>> tasks = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
-            Object[] ids = i % 2 == 0 ? new Object[] {"a", "b"} : new Object[] {"b", "a"};
+            Object[] ids = i % 2 == 0
+                    ? new Object[] {"a", "b"}
+                    : new Object[] {"b", "a"};
             tasks.add(CompletableFuture.runAsync(() -> {
                 for (int round = 0; round < 500; round++) {
                     locks.lock(String.class, ids);

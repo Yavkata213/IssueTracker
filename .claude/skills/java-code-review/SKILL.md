@@ -55,6 +55,7 @@ Read `CLAUDE.md`, the changed files in full (not only the diff hunks), their cal
 - Names that hide intent, abbreviations, booleans that do not read as a question, magic numbers and repeated literals.
 - Methods that do more than one thing, nesting deeper than two levels, methods longer than a screen, duplicated logic.
 - Comments that repeat the code or are no longer true, commented-out code, stray `TODO`s and debug output.
+- A ternary that is not written on three lines (condition, `? value`, `: value`), or that is nested or sits inside a call argument or lambda.
 - Inconsistent member order or style compared with the neighbouring classes.
 
 **Tests**

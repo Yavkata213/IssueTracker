@@ -14,7 +14,9 @@ public class DateUtils {
 
     /** A stored UTC timestamp as an instant, which is sent with a trailing "Z". */
     public static Instant toInstant(LocalDateTime utc) {
-        return utc == null ? null : utc.toInstant(ZoneOffset.UTC);
+        return utc == null
+                ? null
+                : utc.toInstant(ZoneOffset.UTC);
     }
 
     public static String nowFormatted() {

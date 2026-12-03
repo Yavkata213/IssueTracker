@@ -126,7 +126,10 @@ public class TestApp {
         MvcResult result = mvc.perform(builder).andReturn();
         String content = result.getResponse().getContentAsString();
 
-        return new ApiResponse(result.getResponse().getStatus(), content.isEmpty() ? null : json.readTree(content));
+        JsonNode responseBody = content.isEmpty()
+                ? null
+                : json.readTree(content);
+        return new ApiResponse(result.getResponse().getStatus(), responseBody);
     }
 
     public ApiResponse get(TestPerson person, String url) throws Exception {
@@ -160,7 +163,12 @@ public class TestApp {
     /** The values of a JSON array: each element as text, or (with {@code field}) that field of each element. */
     public static List<String> texts(JsonNode array, String field) {
         return StreamSupport.stream(array.spliterator(), false)
-                .map(element -> (field == null ? element : element.get(field)).asString())
+                .map(element -> {
+                    JsonNode value = field == null
+                            ? element
+                            : element.get(field);
+                    return value.asString();
+                })
                 .toList();
     }
 }

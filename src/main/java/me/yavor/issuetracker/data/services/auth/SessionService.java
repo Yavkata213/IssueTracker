@@ -11,12 +11,11 @@ import me.yavor.issuetracker.data.services.security.SecureTokens;
 import me.yavor.issuetracker.data.services.security.properties.SecurityProperties;
 import me.yavor.issuetracker.utils.exceptions.impl.business.UnauthenticatedException;
 import me.yavor.issuetracker.utils.general.DateUtils;
-import me.yavor.issuetracker.utils.threading.LockManager;
+import me.yavor.issuetracker.utils.threading.LockedExecutor;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -35,8 +34,7 @@ public class SessionService {
     private final UserRepository userRepository;
     private final AccessTokenService accessTokenService;
     private final SecurityProperties securityProperties;
-    private final TransactionTemplate transactionTemplate;
-    private final LockManager lockManager;
+    private final LockedExecutor lockedExecutor;
 
     @Transactional
     public IssuedSession start(User user) {
@@ -47,26 +45,17 @@ public class SessionService {
     public IssuedSession refresh(String rawToken) {
         UUID userId = find(rawToken).map(RefreshToken::getUserId).orElseThrow(SessionService::ended);
 
-        lockManager.lock(User.class, userId);
-        try {
-            // A refusal is an empty result and is thrown after the commit, so revocations are kept.
-            return transactionTemplate.execute(status -> rotate(rawToken)).orElseThrow(SessionService::ended);
-        } finally {
-            lockManager.markAsCompleted(User.class, userId);
-        }
+        // A refusal is an empty result and is thrown after the commit, so revocations are kept.
+        return lockedExecutor.executeInTransaction(User.class, userId, () -> rotate(rawToken))
+                .orElseThrow(SessionService::ended);
     }
 
     /** Signing out. An unknown or missing token is fine: there is nothing left to end. */
     public void end(String rawToken) {
-        find(rawToken).ifPresent(token -> {
-            lockManager.lock(User.class, token.getUserId());
-            try {
-                transactionTemplate.executeWithoutResult(
-                        status -> refreshTokenRepository.revokeSession(token.getSessionId(), DateUtils.now()));
-            } finally {
-                lockManager.markAsCompleted(User.class, token.getUserId());
-            }
-        });
+        find(rawToken).ifPresent(token -> lockedExecutor.runInTransaction(
+                User.class,
+                token.getUserId(),
+                () -> refreshTokenRepository.revokeSession(token.getSessionId(), DateUtils.now())));
     }
 
     /** Signs the user out on every device. */

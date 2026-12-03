@@ -178,7 +178,9 @@ class WorkspaceRoleFlowTest {
         UUID roleId = createRole("Helpdesk");
 
         for (TestPerson person : List.of(member, stranger)) {
-            int expected = person == member ? 403 : 404;
+            int expected = person == member
+                    ? 403
+                    : 404;
             assertEquals(expected, app.send(HttpMethod.POST, person, rolesUrl(), role("Another")).status());
             assertEquals(expected, app.send(HttpMethod.PUT, person, rolesUrl() + "/" + roleId, role("Another")).status());
             assertEquals(expected, app.send(HttpMethod.DELETE, person, rolesUrl() + "/" + roleId, null).status());

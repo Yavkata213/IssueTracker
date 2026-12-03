@@ -33,7 +33,9 @@ public class AuditLogReader {
      */
     @Transactional(readOnly = true)
     public AuditLogPage workspacePage(UUID userId, UUID workspaceId, Long before, Integer limit) {
-        int size = limit == null ? DEFAULT_PAGE_SIZE : limit;
+        int size = limit == null
+                ? DEFAULT_PAGE_SIZE
+                : limit;
 
         if (size < 1 || size > MAX_PAGE_SIZE) {
             throw new InvalidInputException("The page size must be between 1 and %d.".formatted(MAX_PAGE_SIZE), "limit");

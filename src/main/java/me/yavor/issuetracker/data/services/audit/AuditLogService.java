@@ -47,7 +47,9 @@ public class AuditLogService {
         entry.setAction(action.value());
         entry.setTargetType(targetType.name());
         entry.setTargetId(targetId);
-        entry.setDetails(details.isEmpty() ? null : jsonMapper.writeValueAsString(details));
+        entry.setDetails(details.isEmpty()
+                ? null
+                : jsonMapper.writeValueAsString(details));
         entry.setIpAddress(withoutScope(ipAddress));
 
         workspaceAuditLogRepository.save(entry);
@@ -61,6 +63,8 @@ public class AuditLogService {
 
         int scope = address.indexOf('%');
 
-        return scope < 0 ? address : address.substring(0, scope);
+        return scope < 0
+                ? address
+                : address.substring(0, scope);
     }
 }

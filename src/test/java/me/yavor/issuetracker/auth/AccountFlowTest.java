@@ -126,7 +126,10 @@ class AccountFlowTest {
         MvcResult anonymous = send(get("/api/me"));
         assertStatus(401, anonymous);
         assertEquals("UNAUTHENTICATED", body(anonymous).get("code").asString());
-        String tampered = access.substring(0, access.length() - 4) + (access.endsWith("AAAA") ? "BBBB" : "AAAA");
+        String replacement = access.endsWith("AAAA")
+                ? "BBBB"
+                : "AAAA";
+        String tampered = access.substring(0, access.length() - 4) + replacement;
         assertStatus(401, send(get("/api/me").header("Authorization", "Bearer " + tampered)));
 
         // A broken token does not block the public endpoints.

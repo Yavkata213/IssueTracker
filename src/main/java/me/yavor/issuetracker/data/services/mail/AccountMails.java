@@ -53,9 +53,16 @@ public class AccountMails {
     static String describe(Duration lifetime) {
         long minutes = lifetime.toMinutes();
         boolean wholeHours = minutes % 60 == 0;
-        long amount = wholeHours ? minutes / 60 : minutes;
-        String unit = wholeHours ? "hour" : "minute";
-        return amount + " " + unit + (amount == 1 ? "" : "s");
+        long amount = wholeHours
+                ? minutes / 60
+                : minutes;
+        String unit = wholeHours
+                ? "hour"
+                : "minute";
+        String plural = amount == 1
+                ? ""
+                : "s";
+        return amount + " " + unit + plural;
     }
 
     private String link(String path) {

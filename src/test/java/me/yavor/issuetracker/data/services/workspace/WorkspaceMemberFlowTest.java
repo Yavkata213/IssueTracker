@@ -308,6 +308,13 @@ class WorkspaceMemberFlowTest {
     }
 
     private static List<String> userNames(JsonNode array) {
-        return array.valueStream().map(row -> (row.has("user") ? row.get("user") : row).get("displayName").asString()).toList();
+        return array.valueStream()
+                .map(row -> {
+                    JsonNode user = row.has("user")
+                            ? row.get("user")
+                            : row;
+                    return user.get("displayName").asString();
+                })
+                .toList();
     }
 }

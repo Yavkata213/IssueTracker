@@ -5,7 +5,7 @@ import me.yavor.issuetracker.data.entities.account.User;
 import me.yavor.issuetracker.data.repositories.account.UserRepository;
 import me.yavor.issuetracker.utils.exceptions.impl.business.InvalidInputException;
 import me.yavor.issuetracker.utils.general.DateUtils;
-import me.yavor.issuetracker.utils.threading.LockManager;
+import me.yavor.issuetracker.utils.threading.LockedExecutor;
 import org.springframework.stereotype.Service;
 
 import java.util.UUID;
@@ -20,7 +20,7 @@ public class SignInService {
     private final PasswordCheck passwordCheck;
     private final LoginAttemptService loginAttemptService;
     private final SessionService sessionService;
-    private final LockManager lockManager;
+    private final LockedExecutor lockedExecutor;
 
     /** Not one transaction on purpose: the attempt counter must be kept when the sign-in fails. */
     public IssuedSession signIn(String email, String password, String clientIp) {
@@ -35,18 +35,17 @@ public class SignInService {
         UUID userId = userRepository.findByEmail(normalized).map(User::getId).orElse(null);
         // Unknown emails are locked too: requests sent at once then queue up for them just as they
         // do for accounts, so their timing does not show which emails are registered.
-        Object lockKey = userId == null ? normalized : userId;
+        Object lockKey = userId == null
+                ? normalized
+                : userId;
 
-        lockManager.lock(User.class, lockKey);
-        try {
+        return lockedExecutor.execute(User.class, lockKey, () -> {
             if (userId == null) {
                 passwordCheck.imitate(password);
                 throw new InvalidInputException(WRONG_CREDENTIALS);
             }
             return signInLocked(userId, password);
-        } finally {
-            lockManager.markAsCompleted(User.class, lockKey);
-        }
+        });
     }
 
     private IssuedSession signInLocked(UUID userId, String password) {

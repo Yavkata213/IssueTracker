@@ -26,10 +26,9 @@ import me.yavor.issuetracker.data.services.audit.AuditLogService;
 import me.yavor.issuetracker.utils.exceptions.impl.business.InvalidInputException;
 import me.yavor.issuetracker.utils.exceptions.impl.business.UnauthenticatedException;
 import me.yavor.issuetracker.utils.exceptions.impl.technical.TechnicalResourceNotFoundException;
-import me.yavor.issuetracker.utils.threading.LockManager;
+import me.yavor.issuetracker.utils.threading.LockedExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Collection;
 import java.util.Comparator;
@@ -55,8 +54,7 @@ public class WorkspaceService {
     private final PermissionRepository permissionRepository;
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
-    private final TransactionTemplate transactionTemplate;
-    private final LockManager lockManager;
+    private final LockedExecutor lockedExecutor;
 
     /**
      * Creates a workspace owned by the user. In one transaction it also creates the Owner and Member
@@ -70,12 +68,10 @@ public class WorkspaceService {
         String cleanName = WorkspaceInput.requireName(name);
         String cleanSlug = WorkspaceInput.requireSlug(slug);
 
-        lockManager.lock(User.class, userId);
-        try {
-            return transactionTemplate.execute(status -> createLocked(userId, cleanName, cleanSlug, clientIp));
-        } finally {
-            lockManager.markAsCompleted(User.class, userId);
-        }
+        return lockedExecutor.executeInTransaction(
+                User.class,
+                userId,
+                () -> createLocked(userId, cleanName, cleanSlug, clientIp));
     }
 
     /** Runs under the user's lock and reads everything again. */

@@ -39,7 +39,7 @@ Base package `me.yavor.issuetracker`:
 | Package | Content |
 |---|---|
 | `utils.exceptions` | `BaseException`, business and technical exceptions, `ExceptionLogger` |
-| `utils.threading` | `EnhancedThread`, `LockManager` |
+| `utils.threading` | `EnhancedThread`, `LockManager`, `LockedExecutor` |
 | `utils.general` | `DateUtils` |
 | `data.enums` | All enums of the application, such as `TokenPurpose` and `ErrorCode` |
 | `data.entities.<area>` | JPA entities (scanned by `ProjectConfiguration`); areas `account`, `workspace` |
@@ -61,26 +61,28 @@ Logging is configured in `src/main/resources/log4j2.xml`: console and daily file
 
 ## Locking
 
-`utils.threading.LockManager` makes work on the same object run one request after another; other objects are not affected. Inject it (constructor), never create one with `new`.
+`utils.threading.LockManager` makes work on the same object run one request after another; other objects are not affected. Services never call it: they inject `utils.threading.LockedExecutor`, the only class that uses the lock manager. It locks, runs the work and completes the lock in a `finally`, so that order is written once.
 
 **When:** an operation reads an object and then changes it based on what it read, and another request could change that object in between. A single atomic SQL statement (`consume`, `markUsed`, the login attempt upsert) needs no lock for itself.
 
 **How:**
 
 ```java
-lockManager.lock(User.class, userId);           // before the try block and before the transaction
-try {
-    transaction.executeWithoutResult(status -> change(userId));   // reads again, then writes
-} finally {
-    lockManager.markAsCompleted(User.class, userId);  // after the commit
-}
+lockedExecutor.runInTransaction(User.class, userId, () -> change(userId));   // reads again, then writes
 ```
+
+| Method | Use |
+|---|---|
+| `executeInTransaction` / `runInTransaction` | the work is one transaction; the lock is released after the commit |
+| `execute` / `run` | the work must not be one transaction (a wrong-password counter has to stay saved); the work may open its own transactions |
+
+`execute` and `executeInTransaction` return the result of the work, `run` and `runInTransaction` do not. Several ids or classes in one request are not supported yet: extend `LockedExecutor` when the first operation needs them (for example moving an issue between two sections), do not call `LockManager` from a service.
 
 Rules:
 
-1. Lock **before** the transaction starts and complete **after** it ended. Never lock inside a `@Transactional` method: the commit would come after the lock is free, and a waiting request would hold a database connection. Use a `TransactionTemplate`, or call a transactional method of another bean.
+1. The lock is taken **before** the transaction starts and completed **after** it ended; `LockedExecutor` does this. Never lock inside a `@Transactional` method: the commit would come after the lock is free, and a waiting request would hold a database connection.
 2. Read the data **under the lock**. A value read before it (to learn the id, for example) may be outdated.
-3. Call `lock` outside the `try`, `markAsCompleted` in `finally`.
+3. The object being changed is the lock: sections lock the section, issues the issue, accounts the user. A change takes the lock of the object it changes, not of a parent (an issue edit does not lock its workspace, or all edits of a workspace would queue). When one request needs several classes, they are always taken in the order Workspace, Section, Issue.
 4. Everyone who changes an object uses the **same class and key**, or they do not exclude each other.
 5. Pass all ids of one class in one call (they are taken in a fixed order). Code that locks several classes always takes them in the same order, so two requests cannot block each other.
 6. A thread may lock what it already holds, and completes it once per lock. Only the holding thread can complete a lock.
@@ -95,7 +97,7 @@ Keys used for accounts:
 |---|---|
 | Sign-in, refresh, sign-out, password reset, email confirmation | user id |
 | Workspace creation | user id |
-| Workspace settings, roles, role assignment | workspace id (`Workspace.class`, through `WorkspaceChanges.run`) |
+| Workspace settings, roles, role assignment (`Workspace.class`) | workspace id |
 | Sign-up, resend of the confirmation | normalised email |
 | Sign-in with an unknown email (same timing as an account) | normalised email |
 

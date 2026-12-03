@@ -39,6 +39,7 @@ Write the code a senior Java developer would be willing to maintain for years. F
 - Order members the same way in every class: constants, fields, constructors, public methods, then private helpers in the order they are called.
 - One blank line between methods and between logical blocks; no commented-out code, no `TODO` without a reason; no debug output.
 - Prefer the simplest construct: records for data, `List.of`/streams only where they read better than a loop, `Optional` chains no longer than two calls.
+- Ternary operator: always on three lines, the condition first, then `? value` and `: value` each on its own line, indented one level (8 spaces) deeper than the statement. Never a one-line ternary, and no ternary nested in another or inside a lambda or call argument (extract a variable instead).
 - Keep the style of the surrounding code; do not reformat lines you did not change.
 
 **Robustness**

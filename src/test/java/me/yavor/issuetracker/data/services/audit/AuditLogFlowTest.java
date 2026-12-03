@@ -96,7 +96,9 @@ class AuditLogFlowTest {
                 seen.add(entry.get("id").asLong());
             }
 
-            query = page.get("nextBefore").isNull() ? null : "?limit=2&before=" + page.get("nextBefore").asLong();
+            query = page.get("nextBefore").isNull()
+                    ? null
+                    : "?limit=2&before=" + page.get("nextBefore").asLong();
         }
 
         // 1 creation + 4 updates, two per page: 3 pages, strictly descending, each entry once.

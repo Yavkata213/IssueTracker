@@ -10,11 +10,10 @@ import me.yavor.issuetracker.data.services.security.RateLimiter;
 import me.yavor.issuetracker.data.services.security.properties.RateLimitProperties;
 import me.yavor.issuetracker.utils.exceptions.impl.business.ResourceNotFoundException;
 import me.yavor.issuetracker.utils.general.DateUtils;
-import me.yavor.issuetracker.utils.threading.LockManager;
+import me.yavor.issuetracker.utils.threading.LockedExecutor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.UUID;
 
@@ -30,8 +29,7 @@ public class PasswordResetService {
     private final AccountMails accountMails;
     private final RateLimiter rateLimiter;
     private final RateLimitProperties rateLimitProperties;
-    private final TransactionTemplate transactionTemplate;
-    private final LockManager lockManager;
+    private final LockedExecutor lockedExecutor;
 
     /** The same answer for every address. Only an existing account gets an email. */
     @Transactional
@@ -57,12 +55,7 @@ public class PasswordResetService {
     public void reset(String rawToken, String password) {
         UUID userId = usableLink(rawToken).getUserId();
 
-        lockManager.lock(User.class, userId);
-        try {
-            transactionTemplate.executeWithoutResult(status -> resetLocked(rawToken, password));
-        } finally {
-            lockManager.markAsCompleted(User.class, userId);
-        }
+        lockedExecutor.runInTransaction(User.class, userId, () -> resetLocked(rawToken, password));
     }
 
     private void resetLocked(String rawToken, String password) {

@@ -12,7 +12,7 @@ import me.yavor.issuetracker.utils.exceptions.ExceptionLogger;
 import me.yavor.issuetracker.utils.exceptions.impl.business.InvalidInputException;
 import me.yavor.issuetracker.utils.exceptions.impl.business.ResourceNotFoundException;
 import me.yavor.issuetracker.utils.general.DateUtils;
-import me.yavor.issuetracker.utils.threading.LockManager;
+import me.yavor.issuetracker.utils.threading.LockedExecutor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -40,7 +40,7 @@ public class RegistrationService {
     private final TransactionTemplate transactionTemplate;
     private final PasswordCheck passwordCheck;
     private final LoginAttemptService loginAttemptService;
-    private final LockManager lockManager;
+    private final LockedExecutor lockedExecutor;
 
     public void signUp(String displayName, String email, String password, String clientIp) {
         rateLimiter.check("account:ip:" + clientIp, rateLimitProperties.accountPerIp(), RateLimitProperties.HOURLY);
@@ -55,9 +55,8 @@ public class RegistrationService {
         // Hashed in every case: it is the slow step, and skipping it would give away existing addresses.
         String hash = passwordEncoder.encode(password);
 
-        lockManager.lock(User.class, address);
         try {
-            transactionTemplate.executeWithoutResult(status -> userRepository.findByEmail(address).ifPresentOrElse(
+            lockedExecutor.runInTransaction(User.class, address, () -> userRepository.findByEmail(address).ifPresentOrElse(
                     this::remind,
                     () -> {
                         User user = new User();
@@ -72,8 +71,6 @@ public class RegistrationService {
         } catch (DataIntegrityViolationException e) {
             // Two sign-ups for one address at the same moment: the other one created the account.
             ExceptionLogger.logException(e);
-        } finally {
-            lockManager.markAsCompleted(User.class, address);
         }
     }
 
@@ -102,12 +99,7 @@ public class RegistrationService {
 
         UUID userId = usableLink(rawToken).getUserId();
 
-        lockManager.lock(User.class, userId);
-        try {
-            verifyLocked(userId, rawToken, password);
-        } finally {
-            lockManager.markAsCompleted(User.class, userId);
-        }
+        lockedExecutor.run(User.class, userId, () -> verifyLocked(userId, rawToken, password));
     }
 
     /** Not one transaction on purpose: a wrong password must stay counted. */
@@ -149,15 +141,10 @@ public class RegistrationService {
 
         rateLimiter.check("mail:verify:" + address, rateLimitProperties.mailPerEmail(), RateLimitProperties.HOURLY);
 
-        lockManager.lock(User.class, address);
-        try {
-            transactionTemplate.executeWithoutResult(status -> userRepository.findByEmail(address)
-                    .filter(user -> user.isActive() && !user.isEmailVerified())
-                    .ifPresent(user -> accountMails.sendVerification(
-                            address, accountTokenService.issue(user.getId(), TokenPurpose.VERIFY_EMAIL))));
-        } finally {
-            lockManager.markAsCompleted(User.class, address);
-        }
+        lockedExecutor.runInTransaction(User.class, address, () -> userRepository.findByEmail(address)
+                .filter(user -> user.isActive() && !user.isEmailVerified())
+                .ifPresent(user -> accountMails.sendVerification(
+                        address, accountTokenService.issue(user.getId(), TokenPurpose.VERIFY_EMAIL))));
     }
 
     private AccountToken usableLink(String rawToken) {

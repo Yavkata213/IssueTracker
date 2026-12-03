@@ -19,15 +19,12 @@ import java.util.concurrent.TimeUnit;
  * instance or changes made directly in the database. Inject the one component: a second manager
  * would not know about the locks of the first.
  *
- * <p>Lock <b>before</b> the transaction starts and complete <b>after</b> it ended, then read the data:
+ * <p>Services do not call this class: they use {@link LockedExecutor}, the one place that locks before
+ * the work, completes after it, and keeps the transaction inside the lock:
  * <pre>{@code
- * lockManager.lock(User.class, userId);
- * try {
- *     transaction.executeWithoutResult(status -> change(userId));
- * } finally {
- *     lockManager.markAsCompleted(User.class, userId);
- * }
+ * lockedExecutor.runInTransaction(User.class, userId, () -> change(userId));
  * }</pre>
+ * The work reads the data again inside, because a value read before the lock may be outdated.
  * Never call it from inside a {@code @Transactional} method: the commit would happen after the lock
  * is already free, and a waiting request would hold a database connection.
  *
@@ -105,7 +102,9 @@ public class LockManager {
 
     private void acquire(LockKey key, Duration maxWait) {
         LockEntry entry = locks.compute(key, (ignored, existing) -> {
-            LockEntry current = existing == null ? new LockEntry() : existing;
+            LockEntry current = existing == null
+                    ? new LockEntry()
+                    : existing;
             current.users++;
             return current;
         });
@@ -132,6 +131,8 @@ public class LockManager {
 
     /** One hold or wait less; the last one removes the entry. */
     private void forget(LockKey key) {
-        locks.computeIfPresent(key, (ignored, entry) -> --entry.users == 0 ? null : entry);
+        locks.computeIfPresent(key, (ignored, entry) -> --entry.users == 0
+                ? null
+                : entry);
     }
 }
