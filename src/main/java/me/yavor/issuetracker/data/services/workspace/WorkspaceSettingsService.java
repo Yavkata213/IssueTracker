@@ -1,15 +1,18 @@
 package me.yavor.issuetracker.data.services.workspace;
 
 import lombok.RequiredArgsConstructor;
+import me.yavor.issuetracker.data.dtos.section.SectionResponse;
 import me.yavor.issuetracker.data.dtos.workspace.PermissionResponse;
 import me.yavor.issuetracker.data.dtos.workspace.WorkspaceResponse;
 import me.yavor.issuetracker.data.dtos.workspace.WorkspaceSettingsResponse;
+import me.yavor.issuetracker.data.entities.section.Section;
 import me.yavor.issuetracker.data.entities.workspace.Role;
 import me.yavor.issuetracker.data.entities.workspace.Workspace;
 import me.yavor.issuetracker.data.enums.AuditTargetType;
 import me.yavor.issuetracker.data.enums.PermissionKey;
 import me.yavor.issuetracker.data.enums.RoleScope;
 import me.yavor.issuetracker.data.enums.WorkspaceAuditAction;
+import me.yavor.issuetracker.data.repositories.section.SectionRepository;
 import me.yavor.issuetracker.data.repositories.workspace.PermissionRepository;
 import me.yavor.issuetracker.data.repositories.workspace.RoleRepository;
 import me.yavor.issuetracker.data.repositories.workspace.WorkspaceRepository;
@@ -20,8 +23,8 @@ import me.yavor.issuetracker.utils.threading.LockedExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -35,7 +38,8 @@ public class WorkspaceSettingsService {
     private final PermissionRepository permissionRepository;
     private final WorkspaceAccess workspaceAccess;
     private final LockedExecutor lockedExecutor;
-    private final WorkspaceRoleDetails workspaceRoleDetails;
+    private final RoleDetails roleDetails;
+    private final SectionRepository sectionRepository;
     private final AuditLogService auditLogService;
 
     /** Needs {@code workspace.settings.edit}. */
@@ -46,10 +50,13 @@ public class WorkspaceSettingsService {
         return new WorkspaceSettingsResponse(
                 WorkspaceResponse.of(requireWorkspace(workspaceId)),
                 permissions.stream().sorted().toList(),
-                workspaceRoleDetails.listFor(workspaceId),
+                roleDetails.listFor(workspaceId),
                 permissionRepository.findByScopeOrderBySortOrder(RoleScope.WORKSPACE).stream()
                         .map(PermissionResponse::of).toList(),
-                List.of());
+                sectionRepository.findByWorkspaceId(workspaceId).stream()
+                        .sorted(Comparator.comparing(Section::getName, String.CASE_INSENSITIVE_ORDER))
+                        .map(SectionResponse::of)
+                        .toList());
     }
 
     /**

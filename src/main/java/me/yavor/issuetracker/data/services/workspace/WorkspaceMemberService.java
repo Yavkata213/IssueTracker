@@ -2,6 +2,7 @@ package me.yavor.issuetracker.data.services.workspace;
 
 import lombok.RequiredArgsConstructor;
 import me.yavor.issuetracker.data.dtos.workspace.MemberCountsResponse;
+import me.yavor.issuetracker.data.dtos.workspace.MemberSectionRoleResponse;
 import me.yavor.issuetracker.data.dtos.workspace.WorkspaceMemberPageResponse;
 import me.yavor.issuetracker.data.dtos.workspace.WorkspaceMemberResponse;
 import me.yavor.issuetracker.data.entities.workspace.Role;
@@ -10,6 +11,9 @@ import me.yavor.issuetracker.data.enums.MemberStatus;
 import me.yavor.issuetracker.data.enums.MemberStatusFilter;
 import me.yavor.issuetracker.data.enums.PermissionKey;
 import me.yavor.issuetracker.data.enums.RoleScope;
+import me.yavor.issuetracker.data.repositories.section.MemberSectionRoleRow;
+import me.yavor.issuetracker.data.repositories.section.SectionMemberRepository;
+import me.yavor.issuetracker.data.repositories.section.SectionRepository;
 import me.yavor.issuetracker.data.repositories.workspace.MemberRow;
 import me.yavor.issuetracker.data.repositories.workspace.RoleRepository;
 import me.yavor.issuetracker.data.repositories.workspace.StatusCount;
@@ -34,14 +38,16 @@ public class WorkspaceMemberService {
 
     private final WorkspaceMemberRepository workspaceMemberRepository;
     private final RoleRepository roleRepository;
+    private final SectionRepository sectionRepository;
+    private final SectionMemberRepository sectionMemberRepository;
     private final WorkspaceAccess workspaceAccess;
 
     /**
      * One page of the members. Needs {@code workspace.members.view}. People who were invited and have not joined
-     * come with invitations; until then there are none, and no section exists to filter by.
+     * come with invitations; until then there are none.
      *
      * @param roleId    only members with this workspace role, or null for every role
-     * @param sectionId only members of this section; any value is refused until sections exist
+     * @param sectionId only members of this section, or null for every member
      * @param page      starts at 0
      */
     @Transactional(readOnly = true)
@@ -64,9 +70,7 @@ public class WorkspaceMemberService {
 
         List<UUID> roleIds = rolesToShow(workspaceId, roleId);
 
-        if (sectionId != null) {
-            throw new InvalidInputException("Unknown section.", "sectionId");
-        }
+        requireSectionOfWorkspace(workspaceId, sectionId);
 
         MemberCountsResponse counts = counts(workspaceId);
 
@@ -77,10 +81,36 @@ public class WorkspaceMemberService {
         }
 
         Page<MemberRow> rows = workspaceMemberRepository.findPage(workspaceId, statuses, roleIds, pattern,
-                PageRequest.of(page, size, sortOf(order)));
+                sectionId != null, sectionId, PageRequest.of(page, size, sortOf(order)));
 
-        return new WorkspaceMemberPageResponse(rows.map(WorkspaceMemberResponse::of).getContent(),
-                rows.getTotalElements(), counts);
+        Map<UUID, List<MemberSectionRoleResponse>> sectionRoles = sectionRolesOf(workspaceId, rows.getContent());
+
+        List<WorkspaceMemberResponse> items = rows.getContent().stream()
+                .map(row -> WorkspaceMemberResponse.of(row, sectionRoles.getOrDefault(row.getUserId(), List.of())))
+                .toList();
+
+        return new WorkspaceMemberPageResponse(items, rows.getTotalElements(), counts);
+    }
+
+    /** Refuses a section that is not one of this workspace; null means no filter. */
+    private void requireSectionOfWorkspace(UUID workspaceId, UUID sectionId) {
+        if (sectionId != null && sectionRepository.findByIdAndWorkspaceId(sectionId, workspaceId).isEmpty()) {
+            throw new InvalidInputException("Unknown section.", "sectionId");
+        }
+    }
+
+    /** The section roles of the people on the page, as chips, by section name. */
+    private Map<UUID, List<MemberSectionRoleResponse>> sectionRolesOf(UUID workspaceId, List<MemberRow> rows) {
+        if (rows.isEmpty()) {
+            return Map.of();
+        }
+
+        List<UUID> userIds = rows.stream().map(MemberRow::getUserId).toList();
+
+        return sectionMemberRepository.findRolesOfUsers(workspaceId, userIds).stream()
+                .collect(Collectors.groupingBy(MemberSectionRoleRow::getUserId,
+                        Collectors.mapping(row -> new MemberSectionRoleResponse(row.getSectionId(),
+                                row.getSectionName(), row.getRoleName()), Collectors.toList())));
     }
 
     /** The given role (which must be a workspace role of this workspace), or all workspace roles. */

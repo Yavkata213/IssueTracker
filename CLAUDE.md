@@ -29,7 +29,7 @@ Commands (PowerShell, from the project root):
 ```
 
 The application needs the database `issue_tracker`, the tests need `issue_tracker_test` (emptied on every run).
-Both are owned by the role `issue_tracker`; `db-setup.local.sql` (gitignored) creates them. The password and
+Both are owned by the role `issue_tracker`; `db-setup.local.sql` (gitignored) creates them. `db-seed.local.sql` (gitignored) fills `issue_tracker` with demo accounts, workspaces, sections and issues: run it in DataGrip after the app has migrated (again after every schema wipe; it can be run repeatedly). Update it when the schema changes. The password and
 the JWT signing key are in `application-local.yaml`. Tests run with the profiles `local,test` (set in `pom.xml`).
 
 ## Layout
@@ -42,10 +42,10 @@ Base package `me.yavor.issuetracker`:
 | `utils.threading` | `EnhancedThread`, `LockManager`, `LockedExecutor` |
 | `utils.general` | `DateUtils` |
 | `data.enums` | All enums of the application, such as `TokenPurpose` and `ErrorCode` |
-| `data.entities.<area>` | JPA entities (scanned by `ProjectConfiguration`); areas `account`, `workspace` |
+| `data.entities.<area>` | JPA entities (scanned by `ProjectConfiguration`); areas `account`, `workspace`, `section`, `issue` |
 | `data.repositories.<area>` | Spring Data repositories (enabled by `ProjectConfiguration`) |
 | `data.dtos.<area>` | Request and response records; `data.dtos.error` is the error body |
-| `data.services.<feature>` | Controller and service(s) of a feature: `auth`, `account`, `mail`, `workspace`, `audit` (audit log writer); `security` holds the filter chain and JWT beans, refresh cookie, token hashing and rate limiter; its `properties` sub-package has the `@ConfigurationProperties` records of accounts, limits and tokens |
+| `data.services.<feature>` | Controller and service(s) of a feature: `auth`, `account`, `mail`, `workspace`, `section`, `issue`, `audit` (audit log writer); `security` holds the filter chain and JWT beans, refresh cookie, token hashing and rate limiter; its `properties` sub-package has the `@ConfigurationProperties` records of accounts, limits and tokens |
 | `web` | `ApiExceptionHandler` |
 
 Logging is configured in `src/main/resources/log4j2.xml`: console and daily files in `./logs`.
@@ -54,7 +54,7 @@ Logging is configured in `src/main/resources/log4j2.xml`: console and daily file
 
 - **Configuration:** settings go in `application.yaml` and are read through typed `@ConfigurationProperties` records; secrets go in `application-local.yaml` (gitignored) or environment variables.
 - **Exceptions:** throw a `BusinessException` subclass for an expected failure caused by the request (logged at INFO) and a `TechnicalException` subclass for a fault of the system (logged at ERROR). Log with `ExceptionLogger.logException`. `ApiExceptionHandler` maps `InvalidInputException` (400, with field), `UnauthenticatedException` (401), `ForbiddenException` (403), `ResourceNotFoundException` (404) and `TooManyRequestsException` (429); a new kind gets its mapping there.
-- **Logging:** use a Log4j2 logger per class (`LogManager.getLogger(...)`). Never log passwords, tokens, or personal data. Every error reaches the log files: `ApiExceptionHandler` and `SecurityErrorHandler` log refused requests (one INFO line without request content), `EnhancedThread` logs everything its task throws, and a default handler in `IssueTrackerApplication` covers other threads.
+- **Logging:** use a Log4j2 logger per class (`LogManager.getLogger(...)`). Never log passwords, tokens, or personal data. Every error reaches the log files: `ApiExceptionHandler` and `SecurityErrorHandler` log refused requests (one INFO line without request content or stack trace), `EnhancedThread` logs everything its task throws, and a default handler in `IssueTrackerApplication` covers other threads.
 - **Threads:** run background work in an `EnhancedThread`, never in a plain `Thread`.
 - **Concurrency:** see [Locking](#locking).
 - **Time:** `DateUtils.now()` is UTC. Never call `LocalDateTime.now()` without a zone.
@@ -98,6 +98,10 @@ Keys used for accounts:
 | Sign-in, refresh, sign-out, password reset, email confirmation | user id |
 | Workspace creation | user id |
 | Workspace settings, roles, role assignment (`Workspace.class`) | workspace id |
+| Section creation (`Workspace.class`) | workspace id |
+| Section settings, section roles, section members, statuses, categories, creating an issue (`Section.class`) | section id |
+| Editing, moving and completing an issue (`Issue.class`) | issue id |
+| Pinning a section | none (one atomic `insert ... on conflict do nothing`) |
 | Sign-up, resend of the confirmation | normalised email |
 | Sign-in with an unknown email (same timing as an account) | normalised email |
 
@@ -131,10 +135,11 @@ The mock in `../IssueTrackerSite/src/api` is the specification: each function do
 | Accounts (built) | `auth.ts` | `/auth/sign-in`, `/auth/refresh`, `/auth/sign-out`, `/auth/sign-up`, `/auth/verify-email...`, `/auth/password-reset...`, `GET /me` |
 | Invitations | `invitations.ts` | `/workspaces/{id}/invitations...`, `/invitations/{token}...`, `/me/invitations...` |
 | Audit log | (no frontend page yet) | `GET /workspaces/{id}/audit-log?before=&limit=` (built): newest first, needs `workspace.sections.audit.view`, `{entries, nextBefore}` |
-| Workspaces | `workspaces.ts`, `workspace.ts` | Built: `POST /workspaces`, `GET /workspaces`, `GET /workspaces/{id}/settings`, `PATCH /workspaces/{id}` (name, slug, default role, `removeLogo`; a logo upload waits for file storage), `POST /workspaces/{id}/roles`, `PUT` and `DELETE .../roles/{roleId}`, `GET .../members?search&roleId&sectionId&status&sort&page&size` (paged members table; no invited rows and no sections yet, `lastActiveAt` is never written yet) |
+| Workspaces | `workspaces.ts`, `workspace.ts` | Built: `POST /workspaces`, `GET /workspaces`, `GET /workspaces/{id}/settings`, `PATCH /workspaces/{id}` (name, slug, default role, `removeLogo`; a logo upload waits for file storage), `POST /workspaces/{id}/roles`, `PUT` and `DELETE .../roles/{roleId}`, `GET .../members?search&roleId&sectionId&status&sort&page&size` (paged members table; no invited rows, section roles filled in, `lastActiveAt` is never written yet) |
 | Role members | `roleMembers.ts` | Built: `GET .../roles/{roleId}/members`, `GET .../roles/{roleId}/member-candidates?search=`, `PUT .../members/{userId}/role` with `{roleId}`, `DELETE .../roles/{roleId}/members/{userId}` (back to the default role) |
-| Sections and board | `index.ts`, `settings.ts` | `/me`, sections, pins, board, statuses, section settings, categories |
-| Issues | `issues.ts` | `/workspaces/{id}/issues/by-key/{key}`, issue patch, completion, comments, attachments |
+| Sections (built) | `index.ts`, `settings.ts` | Under `/workspaces/{id}/sections`: `GET` (sections the user sees, with `pinned` and `roleName`), `POST` (name, key, icon, description; creator gets the section role Admin), `GET /by-key/{key}/settings` (an old key resolves too; carries seeing a section needs no permission of its own), `PATCH /{sectionId}`, `PUT` and `DELETE /{sectionId}/pin`, `POST` and `PUT` and `DELETE /{sectionId}/roles[/{roleId}]`, `GET /{sectionId}/roles/{roleId}/members`, `GET /{sectionId}/member-candidates?search=`, `POST /{sectionId}/members` with `{userId, roleId}`, `DELETE /{sectionId}/members/{userId}`. Section creation is audited in the workspace log (`section.created`), everything else in `section_audit_log`. Access rules live in `SectionAccess`. `POST/PUT/DELETE /{sectionId}/categories[/{categoryId}]` (delete removes the category from issues), `POST/PUT/DELETE /{sectionId}/statuses[/{statusId}]` and `PUT /{sectionId}/statuses/order` with `{orderedStatusIds}` (a status with issues cannot be deleted; no default status: an issue starts in the status whose + button created it). The settings carry `categories` with `issueCount`; statuses are managed from the board (slice 3), not from the settings page. No section deletion. |
+| Board and issues (built) | `index.ts`, `issues.ts` | Under `/workspaces/{id}`: `GET /sections/by-key/{key}/board` (statuses, categories, members, all issues), `GET /issues/by-key/{key}` (issue page; `comments`, `attachments`, `activity` are empty until slice 4), `POST /sections/{sectionId}/issues` with `{statusId, title}` (the issue starts in that status, at the end of its column; audited as `issue.created`), `PATCH /sections/{sectionId}/issues/{issueId}` (only the given fields; absent = unchanged, `null` clears description, effort and due date; `issue.edit` for content, `issue.move` for the status, `issue.assign.*` for assignees; assigning writes `assignment_events`), `PATCH .../issues/{issueId}/board-position` with `{statusId, boardPosition}`, `PUT` and `DELETE .../issues/{issueId}/completion`. Descriptions are checked by `RichTextCheck` (known nodes and marks, http/https/mailto links, no pictures until attachments exist). No issue deletion, attachments, comments or version history yet. |
+| Comments and attachments | `issues.ts` | comments, attachments (not built) |
 
 All paths are under `/api`. The frontend (`src/api/http.ts`, `serverSession.ts`) forwards `/api` to port 8080 through the Vite dev server, keeps the access token in memory and calls `POST /api/auth/refresh` one at a time, because a refresh token works once.
 
@@ -146,7 +151,7 @@ Errors: 401 not signed in, 403 forbidden, 404 not found, 400/422 invalid input (
 - Sign-up creates an account that cannot sign in until the emailed link confirms the address. Confirming needs the account's password too (`POST /api/auth/verify-email/{token}` with `{password}`; wrong ones count towards the sign-in lock), so nobody can register another person's address and wait for the click. Accepting an invitation also confirms it. Confirmation links last 24 hours, reset links 1 hour, invitations 7 days; all single use; only token hashes are stored.
 - Sign-up, resend and password reset give the same answer for known and unknown emails.
 - Five wrong passwords lock an email for 15 minutes (also for unknown emails); limit per IP too. Sign-up needs rate limits and probably a CAPTCHA.
-- Passwords: 10 to 72 characters, hashed with bcrypt or argon2.
+- Passwords: 10 to 72 characters with an uppercase letter, a lowercase letter, a digit and a special symbol (`AccountInput.requireStrongPassword`, checked on sign-up, reset and invitations; sign-in does not check strength, so older passwords keep working; the frontend's `checkPassword` in `utils/accounts.ts` must match). Hashed with bcrypt or argon2.
 - Sessions: a 15-minute JWT access token (HS256, `sub` = user id) in the response, sent back as `Authorization: Bearer`; a 30-day refresh token in an httpOnly, SameSite=Strict cookie limited to `/api/auth`, stored hashed and replaced on every use. A used token that comes back revokes the session. A password reset revokes every session.
 - Everything under `/api/auth` is public; every other path needs a token. Take the user id from the verified token only.
 - Emails go to `./mail-outbox` locally (gitignored) and over SMTP once `spring.mail.host` is set.
@@ -158,8 +163,9 @@ Errors: 401 not signed in, 403 forbidden, 404 not found, 400/422 invalid input (
 
 - Roles are workspace-wide, with scope WORKSPACE or SECTION; each grants permissions from a fixed catalog. The keys must match `../IssueTrackerSite/src/utils/permissions.ts`. The backend is the real enforcement.
 - Input limits must match `../IssueTrackerSite/src/utils/limits.ts`.
+- Effort is stored and sent in hours; the frontend shows and parses it as weeks, days and hours (8 h = 1 d, 5 d = 1 w; `utils/effort.ts`). No backend rule depends on the units.
 - Creating a workspace also creates, in one transaction, the roles Owner (all workspace permissions, system role) and Member (only `workspace.sections.view`, the default role), the owner's membership and an audit entry. No section: people create sections. At most 5 owned workspaces per account.
-- Section roles belong to one section (`roles.section_id`); a new section gets a system role Member (`section.view`, `issue.create`, `issue.comment`, `issue.move`) as `default_role_id`. A person sees a section with `workspace.sections.view` or a section role with `section.view`; without a section role they have the default role's permissions, an explicit role replaces them. `workspace.sections.edit` allows configuring every section, not issue work.
+- Section roles belong to one section (`roles.section_id`); a new section gets a system role Member (`issue.create`, `issue.comment`, `issue.move`) as `default_role_id`. A person sees a section with `workspace.sections.view` or any role in the section (`section.view` does not exist; any role grants the view); without a section role they have the default role's permissions, an explicit role replaces them. `workspace.sections.edit` allows configuring every section, not issue work.
 - The database enforces basic limits (lengths, not null, formats, ranges) with CHECK constraints; a violation (SQLSTATE 23514, 23502, 22001) becomes a 400 in `ApiExceptionHandler`. Services still validate with clear messages.
 - The Owner role cannot be changed, deleted or handed out. A section keeps at least one member who can manage roles. "View members" is granted with any other member permission.
 - Issue ids are section key + per-section number (`IT-152`). Moving an issue to another section gives it a new number. Old section keys keep resolving.

@@ -1,9 +1,12 @@
 package me.yavor.issuetracker.data.services.audit;
 
 import lombok.RequiredArgsConstructor;
+import me.yavor.issuetracker.data.entities.section.SectionAuditLog;
 import me.yavor.issuetracker.data.entities.workspace.WorkspaceAuditLog;
 import me.yavor.issuetracker.data.enums.AuditTargetType;
+import me.yavor.issuetracker.data.enums.SectionAuditAction;
 import me.yavor.issuetracker.data.enums.WorkspaceAuditAction;
+import me.yavor.issuetracker.data.repositories.section.SectionAuditLogRepository;
 import me.yavor.issuetracker.data.repositories.workspace.WorkspaceAuditLogRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -21,6 +24,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AuditLogService {
     private final WorkspaceAuditLogRepository workspaceAuditLogRepository;
+    private final SectionAuditLogRepository sectionAuditLogRepository;
     private final JsonMapper jsonMapper;
 
     /** Records a workspace-level event without details. See the longer form. */
@@ -53,6 +57,44 @@ public class AuditLogService {
         entry.setIpAddress(withoutScope(ipAddress));
 
         workspaceAuditLogRepository.save(entry);
+    }
+
+    /** Records a section-level event that is not about one field. See the longer form. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void sectionEvent(UUID workspaceId, UUID sectionId, UUID actorId, SectionAuditAction action,
+                             AuditTargetType entityType, UUID entityId) {
+        sectionEvent(workspaceId, sectionId, actorId, action, entityType, entityId, null, null, null);
+    }
+
+    /**
+     * Records a section-level event. Must run inside the transaction of the change.
+     *
+     * @param field    the changed field, or null
+     * @param oldValue the value before, or null; short values only, never personal data or long user content
+     * @param newValue the value after, or null
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void sectionEvent(UUID workspaceId, UUID sectionId, UUID actorId, SectionAuditAction action,
+                             AuditTargetType entityType, UUID entityId, String field, Object oldValue,
+                             Object newValue) {
+        SectionAuditLog entry = new SectionAuditLog();
+        entry.setWorkspaceId(workspaceId);
+        entry.setSectionId(sectionId);
+        entry.setActorId(actorId);
+        entry.setAction(action.value());
+        entry.setEntityType(entityType.name());
+        entry.setEntityId(entityId);
+        entry.setField(field);
+        entry.setOldValue(asJson(oldValue));
+        entry.setNewValue(asJson(newValue));
+
+        sectionAuditLogRepository.save(entry);
+    }
+
+    private String asJson(Object value) {
+        return value == null
+                ? null
+                : jsonMapper.writeValueAsString(value);
     }
 
     /** An IPv6 link-local address can come with a scope ("fe80::1%eth0"), which an inet column refuses. */

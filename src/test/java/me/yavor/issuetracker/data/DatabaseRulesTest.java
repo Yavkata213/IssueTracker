@@ -94,7 +94,7 @@ class DatabaseRulesTest {
                 + "values ('a.b', 'Name', 'SECTION', '', 1001)");
         // One place in the list per scope.
         assertRejected(UNIQUE_VIOLATION, "insert into permissions (key, name, scope, category, sort_order) "
-                + "values ('a.b', 'Name', 'SECTION', 'Category', 1)");
+                + "values ('a.b', 'Name', 'SECTION', 'Category', 2)");
     }
 
     @Test

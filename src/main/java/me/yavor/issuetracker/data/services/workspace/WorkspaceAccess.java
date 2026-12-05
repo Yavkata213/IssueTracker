@@ -44,7 +44,13 @@ public class WorkspaceAccess {
         return held;
     }
 
-    private Set<String> permissionsOf(UUID userId, UUID workspaceId) {
+    /**
+     * Every workspace permission key the user holds.
+     *
+     * @throws ResourceNotFoundException when the user is not an active member of the workspace
+     */
+    @Transactional(readOnly = true)
+    public Set<String> permissionsOf(UUID userId, UUID workspaceId) {
         WorkspaceMember membership = workspaceMemberRepository.findById(new WorkspaceMemberId(workspaceId, userId))
                 .filter(member -> member.getStatus() == MemberStatus.ACTIVE)
                 .orElseThrow(() -> new ResourceNotFoundException("Workspace not found."));

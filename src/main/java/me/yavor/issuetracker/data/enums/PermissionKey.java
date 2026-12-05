@@ -24,7 +24,6 @@ public enum PermissionKey {
     WORKSPACE_SETTINGS_EDIT("workspace.settings.edit", RoleScope.WORKSPACE),
     WORKSPACE_SETTINGS_ROLES("workspace.settings.roles", RoleScope.WORKSPACE),
 
-    SECTION_VIEW("section.view", RoleScope.SECTION),
     ISSUE_CREATE("issue.create", RoleScope.SECTION),
     ISSUE_EDIT("issue.edit", RoleScope.SECTION),
     ISSUE_COMMENT("issue.comment", RoleScope.SECTION),

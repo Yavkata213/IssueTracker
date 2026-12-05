@@ -1,7 +1,6 @@
 package me.yavor.issuetracker.data.services.workspace;
 
 import me.yavor.issuetracker.data.enums.PermissionKey;
-import me.yavor.issuetracker.data.enums.RoleScope;
 
 import java.util.EnumSet;
 import java.util.Set;
@@ -25,10 +24,6 @@ final class ImpliedPermissions {
 
         if (anyStartsWith(granted, "workspace.sections.")) {
             all.add(PermissionKey.WORKSPACE_SECTIONS_VIEW);
-        }
-
-        if (granted.stream().anyMatch(permission -> permission.scope() == RoleScope.SECTION)) {
-            all.add(PermissionKey.SECTION_VIEW);
         }
 
         return all;

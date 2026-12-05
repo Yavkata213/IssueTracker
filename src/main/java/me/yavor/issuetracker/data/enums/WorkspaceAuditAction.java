@@ -4,6 +4,7 @@ package me.yavor.issuetracker.data.enums;
 public enum WorkspaceAuditAction {
     WORKSPACE_CREATED("workspace.created"),
     WORKSPACE_UPDATED("workspace.updated"),
+    SECTION_CREATED("section.created"),
     ROLE_CREATED("role.created"),
     ROLE_UPDATED("role.updated"),
     ROLE_DELETED("role.deleted"),

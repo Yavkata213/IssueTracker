@@ -9,14 +9,14 @@ import java.util.EnumSet;
 import java.util.Set;
 
 /** The rules for what a person types when creating or editing a role. They match the frontend's limits. */
-final class RoleInput {
+public final class RoleInput {
     static final int MAX_NAME = 40;
     static final int MAX_DESCRIPTION = 200;
 
     private RoleInput() {
     }
 
-    static String requireName(String name) {
+    public static String requireName(String name) {
         String trimmed = name.strip();
 
         if (trimmed.isEmpty()) {
@@ -31,7 +31,7 @@ final class RoleInput {
     }
 
     /** The trimmed description, or null when there is none. */
-    static String cleanDescription(String description) {
+    public static String cleanDescription(String description) {
         String trimmed = description == null
                 ? ""
                 : description.strip();
@@ -47,7 +47,7 @@ final class RoleInput {
     }
 
     /** The permissions a role of the scope may grant, with the ones they imply. Unknown keys are refused. */
-    static Set<PermissionKey> requirePermissions(Collection<String> keys, RoleScope scope) {
+    public static Set<PermissionKey> requirePermissions(Collection<String> keys, RoleScope scope) {
         Set<PermissionKey> granted = EnumSet.noneOf(PermissionKey.class);
 
         for (String key : keys) {

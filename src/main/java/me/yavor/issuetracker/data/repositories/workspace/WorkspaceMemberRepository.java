@@ -65,7 +65,10 @@ public interface WorkspaceMemberRepository extends JpaRepository<WorkspaceMember
                                  @Param("pattern") String pattern,
                                  Pageable pageable);
 
-    /** One page of the members table. The caller sorts by the select aliases ({@code displayName}, {@code joinedAt}, ...). */
+    /**
+     * One page of the members table. The caller sorts by the select aliases ({@code displayName}, {@code joinedAt}, ...).
+     * With {@code inSection} only the members of the section {@code sectionId} are shown; otherwise that id is ignored.
+     */
     @Query(value = """
             select u.id as userId, u.email as email, u.displayName as displayName, u.avatarUrl as avatarUrl,
                    m.roleId as roleId, r.name as roleName, m.status as status, m.joinedAt as joinedAt,
@@ -74,6 +77,8 @@ public interface WorkspaceMemberRepository extends JpaRepository<WorkspaceMember
             where m.workspaceId = :workspaceId and u.id = m.userId and r.id = m.roleId and r.workspaceId = :workspaceId
               and m.status in :statuses and m.roleId in :roleIds
               and (lower(u.displayName) like :pattern escape '!' or lower(u.email) like :pattern escape '!')
+              and (:inSection = false
+                   or exists (select 1 from SectionMember s where s.sectionId = :sectionId and s.userId = m.userId))
             """,
             countQuery = """
                     select count(m)
@@ -81,8 +86,11 @@ public interface WorkspaceMemberRepository extends JpaRepository<WorkspaceMember
                     where m.workspaceId = :workspaceId and u.id = m.userId
                       and m.status in :statuses and m.roleId in :roleIds
                       and (lower(u.displayName) like :pattern escape '!' or lower(u.email) like :pattern escape '!')
+                      and (:inSection = false
+                           or exists (select 1 from SectionMember s where s.sectionId = :sectionId and s.userId = m.userId))
                     """)
     Page<MemberRow> findPage(@Param("workspaceId") UUID workspaceId, @Param("statuses") Collection<MemberStatus> statuses,
                              @Param("roleIds") Collection<UUID> roleIds, @Param("pattern") String pattern,
+                             @Param("inSection") boolean inSection, @Param("sectionId") UUID sectionId,
                              Pageable pageable);
 }

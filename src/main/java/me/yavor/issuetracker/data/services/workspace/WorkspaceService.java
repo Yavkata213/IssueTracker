@@ -4,19 +4,15 @@ import lombok.RequiredArgsConstructor;
 import me.yavor.issuetracker.data.dtos.workspace.WorkspaceResponse;
 import me.yavor.issuetracker.data.dtos.workspace.WorkspaceSummaryResponse;
 import me.yavor.issuetracker.data.entities.account.User;
-import me.yavor.issuetracker.data.entities.workspace.Permission;
 import me.yavor.issuetracker.data.entities.workspace.Role;
-import me.yavor.issuetracker.data.entities.workspace.RolePermission;
 import me.yavor.issuetracker.data.entities.workspace.Workspace;
 import me.yavor.issuetracker.data.entities.workspace.WorkspaceMember;
 import me.yavor.issuetracker.data.enums.AuditTargetType;
 import me.yavor.issuetracker.data.enums.MemberStatus;
-import me.yavor.issuetracker.data.enums.PermissionKey;
 import me.yavor.issuetracker.data.enums.RoleScope;
 import me.yavor.issuetracker.data.enums.WorkspaceAuditAction;
 import me.yavor.issuetracker.data.repositories.account.UserRepository;
 import me.yavor.issuetracker.data.repositories.workspace.MemberCount;
-import me.yavor.issuetracker.data.repositories.workspace.PermissionRepository;
 import me.yavor.issuetracker.data.repositories.workspace.RolePermissionKey;
 import me.yavor.issuetracker.data.repositories.workspace.RolePermissionRepository;
 import me.yavor.issuetracker.data.repositories.workspace.RoleRepository;
@@ -25,7 +21,6 @@ import me.yavor.issuetracker.data.repositories.workspace.WorkspaceRepository;
 import me.yavor.issuetracker.data.services.audit.AuditLogService;
 import me.yavor.issuetracker.utils.exceptions.impl.business.InvalidInputException;
 import me.yavor.issuetracker.utils.exceptions.impl.business.UnauthenticatedException;
-import me.yavor.issuetracker.utils.exceptions.impl.technical.TechnicalResourceNotFoundException;
 import me.yavor.issuetracker.utils.threading.LockedExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,7 +46,7 @@ public class WorkspaceService {
     private final WorkspaceMemberRepository workspaceMemberRepository;
     private final RoleRepository roleRepository;
     private final RolePermissionRepository rolePermissionRepository;
-    private final PermissionRepository permissionRepository;
+    private final RoleWriter roleWriter;
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
     private final LockedExecutor lockedExecutor;
@@ -94,14 +89,11 @@ public class WorkspaceService {
 
         workspaceRepository.saveAndFlush(workspace);
 
-        Map<String, UUID> catalog = permissionRepository.findByScopeOrderBySortOrder(RoleScope.WORKSPACE).stream()
-                .collect(Collectors.toMap(Permission::getPermissionKey, Permission::getId));
+        Role owner = roleWriter.create(workspace.getId(), null, RoleScope.WORKSPACE, DefaultWorkspaceRoles.OWNER_NAME,
+                DefaultWorkspaceRoles.OWNER_DESCRIPTION, true, DefaultWorkspaceRoles.ownerPermissions());
 
-        Role owner = createRole(workspace.getId(), DefaultWorkspaceRoles.OWNER_NAME,
-                DefaultWorkspaceRoles.OWNER_DESCRIPTION, true, DefaultWorkspaceRoles.ownerPermissions(), catalog);
-
-        Role member = createRole(workspace.getId(), DefaultWorkspaceRoles.MEMBER_NAME,
-                DefaultWorkspaceRoles.MEMBER_DESCRIPTION, false, DefaultWorkspaceRoles.memberPermissions(), catalog);
+        Role member = roleWriter.create(workspace.getId(), null, RoleScope.WORKSPACE, DefaultWorkspaceRoles.MEMBER_NAME,
+                DefaultWorkspaceRoles.MEMBER_DESCRIPTION, false, DefaultWorkspaceRoles.memberPermissions());
 
         workspace.setDefaultRoleId(member.getId());
 
@@ -116,34 +108,6 @@ public class WorkspaceService {
                 AuditTargetType.WORKSPACE, workspace.getId(), clientIp);
 
         return WorkspaceResponse.of(workspace);
-    }
-
-    private Role createRole(UUID workspaceId, String name, String description, boolean system,
-                            List<PermissionKey> permissions, Map<String, UUID> catalog) {
-        Role role = new Role();
-        role.setWorkspaceId(workspaceId);
-        role.setScope(RoleScope.WORKSPACE);
-        role.setName(name);
-        role.setDescription(description);
-        role.setSystem(system);
-        roleRepository.saveAndFlush(role);
-
-        rolePermissionRepository.saveAll(permissions.stream()
-                .map(permission -> new RolePermission(role.getId(), catalogId(catalog, permission)))
-                .toList());
-
-        return role;
-    }
-
-    private static UUID catalogId(Map<String, UUID> catalog, PermissionKey permission) {
-        UUID id = catalog.get(permission.key());
-
-        if (id == null) {
-            throw new TechnicalResourceNotFoundException(
-                    "The permission catalog has no entry for %s".formatted(permission.key()));
-        }
-
-        return id;
     }
 
     /**

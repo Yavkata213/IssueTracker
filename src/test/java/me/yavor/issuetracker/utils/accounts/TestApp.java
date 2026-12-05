@@ -92,12 +92,12 @@ public class TestApp {
     private void addMember(UUID workspaceId, UUID userId, String roleName, String status) {
         jdbc.update("""
                 insert into workspace_members (workspace_id, user_id, role_id, status)
-                select ?, ?, r.id, cast(? as member_status) from roles r where r.workspace_id = ? and r.name = ?""",
+                select ?, ?, r.id, cast(? as member_status) from roles r where r.workspace_id = ? and r.name = ? and r.section_id is null""",
                 workspaceId, userId, status, workspaceId, roleName);
     }
 
     public UUID roleId(UUID workspaceId, String roleName) {
-        return jdbc.queryForObject("select id from roles where workspace_id = ? and name = ?", UUID.class,
+        return jdbc.queryForObject("select id from roles where workspace_id = ? and name = ? and section_id is null", UUID.class,
                 workspaceId, roleName);
     }
 
@@ -106,7 +106,7 @@ public class TestApp {
         jdbc.update("""
                 insert into role_permissions (role_id, permission_id)
                 select r.id, p.id from roles r, permissions p
-                where r.workspace_id = ? and r.name = ? and p.key = ?""", workspaceId, roleName, permissionKey);
+                where r.workspace_id = ? and r.name = ? and r.section_id is null and p.key = ?""", workspaceId, roleName, permissionKey);
     }
 
     // ---- calls ----------------------------------------------------------

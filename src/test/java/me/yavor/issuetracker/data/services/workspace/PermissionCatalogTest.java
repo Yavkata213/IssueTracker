@@ -36,7 +36,7 @@ class PermissionCatalogTest {
     @Test
     void theEnumListsExactlyTheSeededKeys() {
         assertEquals(14, declared(RoleScope.WORKSPACE).size());
-        assertEquals(13, declared(RoleScope.SECTION).size());
+        assertEquals(12, declared(RoleScope.SECTION).size());
 
         assertEquals(declared(RoleScope.WORKSPACE), seeded(RoleScope.WORKSPACE));
         assertEquals(declared(RoleScope.SECTION), seeded(RoleScope.SECTION));
@@ -46,14 +46,13 @@ class PermissionCatalogTest {
     @Test
     void permissionsAreGroupedInCategoriesInOrder() {
         assertEquals(List.of("Sections", "Users", "Workspace"), categories(RoleScope.WORKSPACE));
-        assertEquals(List.of("Access", "Issues", "Section configuration", "Section members"),
+        assertEquals(List.of("Issues", "Section configuration", "Section members"),
                 categories(RoleScope.SECTION));
 
         // The section permissions the product asked for.
         Map<String, String> categoryOf = jdbc.queryForList("select key, category from permissions").stream()
                 .collect(Collectors.toMap(row -> (String) row.get("key"), row -> (String) row.get("category")));
 
-        assertEquals("Access", categoryOf.get("section.view"));
         assertEquals("Issues", categoryOf.get("issue.create"));
         assertEquals("Sections", categoryOf.get("workspace.sections.view"));
     }

@@ -2,17 +2,12 @@ package me.yavor.issuetracker.data.services.workspace;
 
 import lombok.RequiredArgsConstructor;
 import me.yavor.issuetracker.data.dtos.workspace.RoleDetailResponse;
-import me.yavor.issuetracker.data.entities.workspace.Permission;
 import me.yavor.issuetracker.data.entities.workspace.Role;
-import me.yavor.issuetracker.data.entities.workspace.RolePermission;
 import me.yavor.issuetracker.data.entities.workspace.Workspace;
 import me.yavor.issuetracker.data.enums.AuditTargetType;
 import me.yavor.issuetracker.data.enums.PermissionKey;
 import me.yavor.issuetracker.data.enums.RoleScope;
 import me.yavor.issuetracker.data.enums.WorkspaceAuditAction;
-import me.yavor.issuetracker.data.repositories.workspace.PermissionRepository;
-import me.yavor.issuetracker.data.repositories.workspace.RolePermissionKey;
-import me.yavor.issuetracker.data.repositories.workspace.RolePermissionRepository;
 import me.yavor.issuetracker.data.repositories.workspace.RoleRepository;
 import me.yavor.issuetracker.data.repositories.workspace.WorkspaceMemberRepository;
 import me.yavor.issuetracker.data.repositories.workspace.WorkspaceRepository;
@@ -23,15 +18,12 @@ import me.yavor.issuetracker.utils.exceptions.impl.business.ResourceNotFoundExce
 import me.yavor.issuetracker.utils.threading.LockedExecutor;
 import org.springframework.stereotype.Service;
 
-import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /** Creating, changing and deleting the workspace roles (the Roles tab). Needs {@code workspace.settings.roles}. */
 @Service
@@ -40,13 +32,12 @@ public class WorkspaceRoleService {
     private static final String OWNER_FIXED = "The Owner role cannot be changed.";
 
     private final RoleRepository roleRepository;
-    private final RolePermissionRepository rolePermissionRepository;
-    private final PermissionRepository permissionRepository;
+    private final RoleWriter roleWriter;
     private final WorkspaceRepository workspaceRepository;
     private final WorkspaceMemberRepository workspaceMemberRepository;
     private final WorkspaceAccess workspaceAccess;
     private final LockedExecutor lockedExecutor;
-    private final WorkspaceRoleDetails workspaceRoleDetails;
+    private final RoleDetails roleDetails;
     private final AuditLogService auditLogService;
 
     public RoleDetailResponse create(UUID userId, UUID workspaceId, String name, String description,
@@ -60,21 +51,13 @@ public class WorkspaceRoleService {
 
             requireNameFree(workspaceId, cleanName, null);
 
-            Role role = new Role();
-            role.setWorkspaceId(workspaceId);
-            role.setScope(RoleScope.WORKSPACE);
-            role.setName(cleanName);
-            role.setDescription(cleanDescription);
-
-            roleRepository.saveAndFlush(role);
-
-            rolePermissionRepository.saveAll(permissionIds(granted).stream()
-                    .map(permissionId -> new RolePermission(role.getId(), permissionId)).toList());
+            Role role = roleWriter.create(workspaceId, null, RoleScope.WORKSPACE, cleanName, cleanDescription, false,
+                    granted);
 
             auditLogService.workspaceEvent(workspaceId, userId, WorkspaceAuditAction.ROLE_CREATED,
                     AuditTargetType.ROLE, role.getId(), clientIp, Map.of("name", cleanName));
 
-            return workspaceRoleDetails.of(role);
+            return roleDetails.of(role);
         });
     }
 
@@ -104,7 +87,7 @@ public class WorkspaceRoleService {
                 changes.put("descriptionChanged", true);
             }
 
-            changes.putAll(replacePermissions(role, granted));
+            changes.putAll(roleWriter.replacePermissions(role.getId(), RoleScope.WORKSPACE, granted));
 
             role.setName(cleanName);
             role.setDescription(cleanDescription);
@@ -116,7 +99,7 @@ public class WorkspaceRoleService {
                         AuditTargetType.ROLE, roleId, clientIp, changes);
             }
 
-            return workspaceRoleDetails.of(role);
+            return roleDetails.of(role);
         });
     }
 
@@ -166,55 +149,5 @@ public class WorkspaceRoleService {
         if (taken) {
             throw new InvalidInputException("A role with this name already exists.", "name");
         }
-    }
-
-    /** Makes the role grant exactly the given permissions; returns what was added and removed, for the audit log. */
-    private Map<String, Object> replacePermissions(Role role, Set<PermissionKey> granted) {
-        Map<String, UUID> catalog = catalogIds();
-
-        Set<String> wanted = granted.stream().map(PermissionKey::key).collect(Collectors.toCollection(TreeSet::new));
-
-        Set<String> current = rolePermissionRepository.findKeysByRoleIds(List.of(role.getId())).stream()
-                .map(RolePermissionKey::getPermissionKey).collect(Collectors.toCollection(TreeSet::new));
-
-        Set<String> added = new TreeSet<>(wanted);
-        added.removeAll(current);
-
-        Set<String> removed = new TreeSet<>(current);
-        removed.removeAll(wanted);
-
-        if (!removed.isEmpty()) {
-            rolePermissionRepository.deleteByRoleIdAndPermissionIds(role.getId(), idsOf(catalog, removed));
-        }
-
-        rolePermissionRepository.saveAll(idsOf(catalog, added).stream()
-                .map(permissionId -> new RolePermission(role.getId(), permissionId)).toList());
-
-        Map<String, Object> changes = new LinkedHashMap<>();
-
-        if (!added.isEmpty()) {
-            changes.put("permissionsAdded", added);
-        }
-
-        if (!removed.isEmpty()) {
-            changes.put("permissionsRemoved", removed);
-        }
-
-        return changes;
-    }
-
-    private List<UUID> permissionIds(Set<PermissionKey> granted) {
-        return idsOf(catalogIds(), granted.stream().map(PermissionKey::key).toList());
-    }
-
-    private Map<String, UUID> catalogIds() {
-        return permissionRepository.findByScopeOrderBySortOrder(RoleScope.WORKSPACE).stream()
-                .collect(Collectors.toMap(Permission::getPermissionKey, Permission::getId));
-    }
-
-    private static List<UUID> idsOf(Map<String, UUID> catalog, Collection<String> keys) {
-        return keys.stream()
-                .map(catalog::get)
-                .toList();
     }
 }

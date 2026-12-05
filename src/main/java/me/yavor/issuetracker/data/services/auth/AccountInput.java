@@ -72,6 +72,14 @@ public final class AccountInput {
                     "The password must not contain your name.";
             case String p when p.chars().distinct().count() == 1 ->
                     "Choose a password that is harder to guess.";
+            case String p when p.codePoints().noneMatch(Character::isUpperCase) ->
+                    "Add at least one uppercase letter.";
+            case String p when p.codePoints().noneMatch(Character::isLowerCase) ->
+                    "Add at least one lowercase letter.";
+            case String p when p.codePoints().noneMatch(Character::isDigit) ->
+                    "Add at least one digit.";
+            case String p when p.codePoints().allMatch(Character::isLetterOrDigit) ->
+                    "Add at least one special symbol, such as ! or -.";
             default -> null;
         };
 

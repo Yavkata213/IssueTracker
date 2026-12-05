@@ -17,4 +17,9 @@ public interface RoleRepository extends JpaRepository<Role, UUID> {
     List<Role> findByWorkspaceIdAndScopeOrderById(UUID workspaceId, RoleScope scope);
 
     Optional<Role> findByIdAndWorkspaceIdAndScope(UUID id, UUID workspaceId, RoleScope scope);
+
+    /** The roles of one section, oldest first. */
+    List<Role> findByWorkspaceIdAndSectionIdOrderById(UUID workspaceId, UUID sectionId);
+
+    Optional<Role> findByIdAndWorkspaceIdAndSectionId(UUID id, UUID workspaceId, UUID sectionId);
 }

@@ -17,30 +17,35 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-/** Builds the role details (member count and permission keys) the settings pages show. */
+/** Builds the role details (member count and permission keys) the settings pages show, for workspace and section roles. */
 @Component
 @RequiredArgsConstructor
-class WorkspaceRoleDetails {
+public class RoleDetails {
     private final RoleRepository roleRepository;
     private final RolePermissionRepository rolePermissionRepository;
     private final WorkspaceMemberRepository workspaceMemberRepository;
 
     /** Every workspace role of the workspace, oldest first. */
     List<RoleDetailResponse> listFor(UUID workspaceId) {
-        return of(workspaceId, roleRepository.findByWorkspaceIdAndScopeOrderById(workspaceId, RoleScope.WORKSPACE));
+        List<Role> roles = roleRepository.findByWorkspaceIdAndScopeOrderById(workspaceId, RoleScope.WORKSPACE);
+
+        return of(roles, workspaceMemberCounts(workspaceId));
     }
 
+    /** A workspace role. */
     RoleDetailResponse of(Role role) {
-        return of(role.getWorkspaceId(), List.of(role)).getFirst();
+        return of(List.of(role), workspaceMemberCounts(role.getWorkspaceId())).getFirst();
     }
 
-    private List<RoleDetailResponse> of(UUID workspaceId, Collection<Role> roles) {
+    /**
+     * The details of any roles; the caller knows how members are counted (in the workspace or in a section).
+     *
+     * @param memberCounts members per role id; a role that is missing has none
+     */
+    public List<RoleDetailResponse> of(Collection<Role> roles, Map<UUID, Long> memberCounts) {
         if (roles.isEmpty()) {
             return List.of();
         }
-
-        Map<UUID, Long> memberCounts = workspaceMemberRepository.countByRole(workspaceId).stream()
-                .collect(Collectors.toMap(RoleMemberCount::getRoleId, RoleMemberCount::getMembers));
 
         Map<UUID, List<String>> permissionKeys = rolePermissionRepository
                 .findKeysByRoleIds(roles.stream().map(Role::getId).toList()).stream()
@@ -51,5 +56,10 @@ class WorkspaceRoleDetails {
                 .map(role -> RoleDetailResponse.of(role, memberCounts.getOrDefault(role.getId(), 0L),
                         permissionKeys.getOrDefault(role.getId(), List.of()).stream().sorted().toList()))
                 .toList();
+    }
+
+    private Map<UUID, Long> workspaceMemberCounts(UUID workspaceId) {
+        return workspaceMemberRepository.countByRole(workspaceId).stream()
+                .collect(Collectors.toMap(RoleMemberCount::getRoleId, RoleMemberCount::getMembers));
     }
 }

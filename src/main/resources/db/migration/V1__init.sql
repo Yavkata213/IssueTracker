@@ -49,7 +49,7 @@
 --     to a WORKSPACE-scope role of the same workspace and that role cannot be deleted;
 --     sections.default_role_id points to a role of that section and cannot be deleted either
 --   * visibility: a person sees a section when they hold workspace.sections.view or are a
---     member whose role has section.view. Someone who sees a section without a section role
+--     member with any role in it. Someone who sees a section without a section role
 --     has the permissions of the section's default (Member) role there
 --   * a section always keeps at least one member who can manage roles
 --   * removing a workspace member also removes their section memberships and issue
@@ -202,9 +202,8 @@ INSERT INTO permissions (key, name, scope, category, sort_order, description) VA
     ('workspace.settings.roles',       'Manage workspace roles',        'WORKSPACE', 'Workspace', 14, 'Create, edit and delete workspace roles.');
 
 -- Section permissions (roles of scope SECTION: every section has its own roles).
--- "View the section" comes with every other section permission; Java applies this when a role is saved.
+-- Seeing a section is not a permission: workspace.sections.view or any role in the section is enough.
 INSERT INTO permissions (key, name, scope, category, sort_order, description) VALUES
-    ('section.view',              'View the section',          'SECTION', 'Access',                1,  'See the section, its board and its issues. Implied by every other section permission.'),
     ('issue.create',              'Create issues',             'SECTION', 'Issues',                2,  'Create new issues in the section.'),
     ('issue.edit',                'Edit issues',               'SECTION', 'Issues',                3,  'Edit issue title, description and priority.'),
     ('issue.comment',             'Comment on issues',         'SECTION', 'Issues',                4,  'Add comments to issues.'),
@@ -319,6 +318,16 @@ CREATE TABLE section_members (
 CREATE INDEX idx_section_members_user ON section_members (workspace_id, user_id);   -- sidebar: the sections of a user
 CREATE INDEX idx_section_members_role ON section_members (role_id);                 -- "View members" of a role; the check before a role is deleted
 
+-- Sections a person pinned to the top of their sidebar. Private to the person; Java checks that they can see the section.
+CREATE TABLE section_pins (
+    workspace_id  uuid        NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    section_id    uuid        NOT NULL REFERENCES sections (id)   ON DELETE CASCADE,
+    user_id       uuid        NOT NULL REFERENCES users (id)      ON DELETE CASCADE,
+    pinned_at     timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    PRIMARY KEY (section_id, user_id)
+);
+CREATE INDEX idx_section_pins_user ON section_pins (workspace_id, user_id);   -- sidebar: the pins of a user
+
 -- Configurable statuses per section. No transition table: issues move freely.
 CREATE TABLE statuses (
     id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -326,8 +335,7 @@ CREATE TABLE statuses (
     section_id    uuid        NOT NULL REFERENCES sections (id)   ON DELETE CASCADE,
     name          text        NOT NULL,
     color         text,                                -- #RRGGBB; the UI falls back to grey for anything else
-    position      integer     NOT NULL,                -- column order on the board
-    is_default    boolean     NOT NULL DEFAULT false,  -- status given to newly created issues
+    position      integer     NOT NULL,                -- column order on the board; a new issue starts in the status whose + button was used
     created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
     CHECK (btrim(name) <> '' AND length(name) <= 40),
     CHECK (color ~ '^#[0-9A-Fa-f]{6}$'),
@@ -336,8 +344,6 @@ CREATE TABLE statuses (
 -- name is unique per section, ignoring case ("Done" and "done" are the same status);
 -- this index also serves every lookup of the statuses of a section
 CREATE UNIQUE INDEX uq_statuses_name        ON statuses (section_id, lower(name));
--- at most one default status per section
-CREATE UNIQUE INDEX uq_statuses_one_default ON statuses (section_id) WHERE is_default;
 
 CREATE TABLE categories (
     id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -551,7 +557,7 @@ CREATE TABLE section_audit_log (
     section_id    uuid        NOT NULL REFERENCES sections (id)   ON DELETE CASCADE,
     actor_id      uuid        REFERENCES users (id) ON DELETE SET NULL,
     action        text        NOT NULL,            -- 'section.updated', 'category.created', 'member.added', 'member.removed', 'issue.completed', 'status.renamed', ...
-    entity_type   text        NOT NULL,            -- 'ISSUE', 'STATUS', 'CATEGORY', 'SECTION', 'MEMBER'
+    entity_type   text        NOT NULL,            -- 'ISSUE', 'STATUS', 'CATEGORY', 'SECTION', 'MEMBER', 'ROLE'
     entity_id     uuid,
     issue_id      uuid,                            -- a plain value, not a foreign key, so the log survives issue deletion
     field         text,

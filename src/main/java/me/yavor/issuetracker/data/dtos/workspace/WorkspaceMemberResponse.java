@@ -14,9 +14,9 @@ import java.util.UUID;
 public record WorkspaceMemberResponse(UserSummaryResponse user, UUID roleId, String roleName, String status,
                                       InvitationInfoResponse invitation, Instant joinedAt, Instant lastActiveAt,
                                       List<MemberSectionRoleResponse> sectionRoles) {
-    public static WorkspaceMemberResponse of(MemberRow row) {
+    public static WorkspaceMemberResponse of(MemberRow row, List<MemberSectionRoleResponse> sectionRoles) {
         return new WorkspaceMemberResponse(UserSummaryResponse.of(row), row.getRoleId(), row.getRoleName(),
                 row.getStatus().name(), null, DateUtils.toInstant(row.getJoinedAt()),
-                DateUtils.toInstant(row.getLastActiveAt()), List.of());
+                DateUtils.toInstant(row.getLastActiveAt()), sectionRoles);
     }
 }

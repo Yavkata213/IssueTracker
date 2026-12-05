@@ -47,6 +47,31 @@ class AccountInputTest {
         assertProblem("Choose a password that is harder to guess.", "aaaaaaaaaaaa", EMAIL, NAME);
     }
 
+    @Test
+    void refusesAPasswordWithoutAnUppercaseLetter() {
+        assertProblem("Add at least one uppercase letter.", "lower-case-only-1", EMAIL, NAME);
+    }
+
+    @Test
+    void refusesAPasswordWithoutALowercaseLetter() {
+        assertProblem("Add at least one lowercase letter.", "UPPER-CASE-ONLY-1", EMAIL, NAME);
+    }
+
+    @Test
+    void refusesAPasswordWithoutADigit() {
+        assertProblem("Add at least one digit.", "No-Digits-Here-Ever", EMAIL, NAME);
+    }
+
+    @Test
+    void refusesAPasswordWithoutASpecialSymbol() {
+        assertProblem("Add at least one special symbol, such as ! or -.", "NoSymbolsHere123", EMAIL, NAME);
+    }
+
+    @Test
+    void acceptsAPasswordWithEveryKindOfCharacter() {
+        AccountInput.requireStrongPassword("Correct-Horse-2026", EMAIL, NAME);
+    }
+
     private static void assertProblem(String expected, String password, String email, String name) {
         InvalidInputException refusal = assertThrows(InvalidInputException.class,
                 () -> AccountInput.requireStrongPassword(password, email, name));
