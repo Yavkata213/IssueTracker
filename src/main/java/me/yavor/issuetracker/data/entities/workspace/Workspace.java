@@ -37,8 +37,9 @@ public class Workspace {
     @Column(name = "owner_id", nullable = false, updatable = false)
     private UUID ownerId;
 
-    @Column(name = "logo_url")
-    private String logoUrl;
+    /** When the logo was last set, or null without a logo. The logo itself is a WorkspaceLogo. */
+    @Column(name = "logo_updated_at")
+    private LocalDateTime logoUpdatedAt;
 
     /** The WORKSPACE role new members get. */
     @Column(name = "default_role_id")

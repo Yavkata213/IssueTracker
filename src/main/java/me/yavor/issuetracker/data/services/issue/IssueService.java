@@ -6,11 +6,13 @@ import me.yavor.issuetracker.data.dtos.issue.IssueListItemResponse;
 import me.yavor.issuetracker.data.entities.issue.Issue;
 import me.yavor.issuetracker.data.entities.section.Section;
 import me.yavor.issuetracker.data.enums.AuditTargetType;
+import me.yavor.issuetracker.data.enums.LiveAction;
 import me.yavor.issuetracker.data.enums.PermissionKey;
 import me.yavor.issuetracker.data.enums.SectionAuditAction;
 import me.yavor.issuetracker.data.repositories.issue.IssueRepository;
 import me.yavor.issuetracker.data.repositories.section.StatusRepository;
 import me.yavor.issuetracker.data.services.audit.AuditLogService;
+import me.yavor.issuetracker.data.services.live.ChangeNotifier;
 import me.yavor.issuetracker.data.services.section.SectionAccess;
 import me.yavor.issuetracker.data.services.section.SectionPermissions;
 import me.yavor.issuetracker.utils.exceptions.impl.business.InvalidInputException;
@@ -35,7 +37,7 @@ public class IssueService {
     private static final double MAX_POSITION = 1e12;
     private static final Pattern ISSUE_KEY = Pattern.compile("^([A-Za-z]{2,5})-(\\d{1,9})$");
     static final String UNKNOWN_STATUS = "Unknown status.";
-    static final String NOT_FOUND = "Issue not found.";
+    public static final String NOT_FOUND = "Issue not found.";
 
     private final IssueRepository issueRepository;
     private final StatusRepository statusRepository;
@@ -44,6 +46,7 @@ public class IssueService {
     private final IssueMapper issueMapper;
     private final LockedExecutor lockedExecutor;
     private final AuditLogService auditLogService;
+    private final ChangeNotifier changeNotifier;
 
     /** The issue with a key such as {@code IT-142}; an old section key works too. Needs access to the section. */
     @Transactional(readOnly = true)
@@ -110,6 +113,9 @@ public class IssueService {
             issue.setBoardPosition(BigDecimal.valueOf(position));
 
             issueRepository.saveAndFlush(issue);
+
+            changeNotifier.changed(workspaceId, sectionId, LiveAction.ISSUE_MOVED, AuditTargetType.ISSUE, issueId,
+                    userId);
         });
     }
 
@@ -130,6 +136,12 @@ public class IssueService {
                     : null);
 
             issueRepository.saveAndFlush(issue);
+
+            LiveAction action = completed
+                    ? LiveAction.ISSUE_COMPLETED
+                    : LiveAction.ISSUE_REOPENED;
+
+            changeNotifier.changed(workspaceId, sectionId, action, AuditTargetType.ISSUE, issueId, userId);
 
             return issueDetails.of(access, issue);
         });

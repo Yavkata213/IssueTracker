@@ -15,6 +15,8 @@ public interface IssueRepository extends JpaRepository<Issue, UUID> {
 
     Optional<Issue> findByIdAndSectionIdAndWorkspaceId(UUID id, UUID sectionId, UUID workspaceId);
 
+    Optional<Issue> findByIdAndWorkspaceId(UUID id, UUID workspaceId);
+
     Optional<Issue> findBySectionIdAndWorkspaceIdAndNumber(UUID sectionId, UUID workspaceId, int number);
 
     /** The largest position in a status column, or 0 when the column is empty. */

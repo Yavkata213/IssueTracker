@@ -16,7 +16,7 @@ public record WorkspaceSummaryResponse(UUID id, String name, String slug, UUID o
     public static WorkspaceSummaryResponse of(Workspace workspace, long memberCount, String roleName,
                                               List<String> permissions) {
         return new WorkspaceSummaryResponse(workspace.getId(), workspace.getName(), workspace.getSlug(),
-                workspace.getOwnerId(), workspace.getLogoUrl(), workspace.getDefaultRoleId(), memberCount,
+                workspace.getOwnerId(), WorkspaceResponse.logoUrlOf(workspace), workspace.getDefaultRoleId(), memberCount,
                 roleName, permissions);
     }
 }

@@ -193,12 +193,17 @@ class DatabaseRulesTest {
         assertRejected(CHECK_VIOLATION, insertComment, workspace, issue, "b".repeat(5001));
         assertDoesNotThrow(() -> jdbc.update(insertComment, workspace, issue, "b".repeat(5000)));
 
-        String insertAttachment = "insert into attachments (workspace_id, issue_id, file_name, content_type, size_bytes, storage_key) "
-                + "values (?, ?, ?, 'image/png', ?, 'key')";
+        String insertAttachment = "insert into attachments (workspace_id, issue_id, file_name, content_type, size_bytes) "
+                + "values (?, ?, ?, 'image/png', ?)";
         assertRejected(CHECK_VIOLATION, insertAttachment, workspace, issue, "", 10);
         assertRejected(CHECK_VIOLATION, insertAttachment, workspace, issue, "f".repeat(256), 10);
+        assertRejected(CHECK_VIOLATION, insertAttachment, workspace, issue, "file.png", 0);
         assertRejected(CHECK_VIOLATION, insertAttachment, workspace, issue, "file.png", 10 * 1024 * 1024 + 1);
         assertDoesNotThrow(() -> jdbc.update(insertAttachment, workspace, issue, "file.png", 10 * 1024 * 1024));
+
+        // Only an image can be shown inside the description.
+        assertRejected(CHECK_VIOLATION, "insert into attachments (workspace_id, issue_id, file_name, content_type, size_bytes, is_inline) "
+                + "values (?, ?, 'a.pdf', 'application/pdf', 10, true)", workspace, issue);
     }
 
     @Test

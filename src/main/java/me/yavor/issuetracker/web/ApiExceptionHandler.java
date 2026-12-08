@@ -1,5 +1,6 @@
 package me.yavor.issuetracker.web;
 
+import jakarta.servlet.http.HttpServletRequest;
 import me.yavor.issuetracker.data.dtos.error.ApiErrorResponse;
 import me.yavor.issuetracker.data.enums.ErrorCode;
 import me.yavor.issuetracker.utils.exceptions.ExceptionLogger;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.sql.SQLException;
 
@@ -35,6 +37,7 @@ import java.sql.SQLException;
 @RestControllerAdvice
 public class ApiExceptionHandler {
     private static final Logger logger = LogManager.getLogger(ApiExceptionHandler.class);
+    private static final String ATTACHMENTS_PATH = "/attachments";
     private static final String SQL_STATE_CHECK_VIOLATION = "23514";
     private static final String SQL_STATE_NOT_NULL_VIOLATION = "23502";
     private static final String SQL_STATE_VALUE_TOO_LONG = "22001";
@@ -80,6 +83,24 @@ public class ApiExceptionHandler {
 
         return respond(HttpStatus.BAD_REQUEST, new ApiErrorResponse(ErrorCode.VALIDATION,
                 "The request is not valid.", exception.getName()));
+    }
+
+    /**
+     * An upload over the limit of the server settings (the services refuse smaller ones with a clearer message).
+     * Only the attachments endpoint takes files up to that limit; any other upload is the workspace logo.
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiErrorResponse> handleUploadTooLarge(MaxUploadSizeExceededException exception,
+                                                                 HttpServletRequest request) {
+        logger.info("Request refused: upload too large");
+
+        if (request.getRequestURI().endsWith(ATTACHMENTS_PATH)) {
+            return respond(HttpStatus.BAD_REQUEST,
+                    new ApiErrorResponse(ErrorCode.VALIDATION, "The file is larger than 10 MB.", "file"));
+        }
+
+        return respond(HttpStatus.BAD_REQUEST,
+                new ApiErrorResponse(ErrorCode.VALIDATION, "The logo must be at most 2 MB.", "logo"));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

@@ -1,6 +1,7 @@
 package me.yavor.issuetracker.data.services.security;
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import me.yavor.issuetracker.data.services.live.LiveConfig;
 import me.yavor.issuetracker.data.services.security.properties.AccountProperties;
 import me.yavor.issuetracker.data.services.security.properties.SecurityProperties;
 import me.yavor.issuetracker.utils.exceptions.impl.technical.TechnicalResourceNotFoundException;
@@ -49,6 +50,8 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(PUBLIC_PATHS + "**").permitAll()
+                        // A browser cannot send a header with a WebSocket: the connection signs in with its first message.
+                        .requestMatchers(LiveConfig.PATH).permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(server -> server
                         .bearerTokenResolver(bearerTokenResolver())

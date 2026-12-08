@@ -78,6 +78,7 @@ CREATE TYPE assignment_event    AS ENUM ('ASSIGNED', 'UNASSIGNED');
 CREATE TYPE preset_view_type    AS ENUM ('BOARD', 'TABLE');
 CREATE TYPE invitation_status   AS ENUM ('PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED');
 CREATE TYPE token_purpose       AS ENUM ('VERIFY_EMAIL', 'RESET_PASSWORD');
+CREATE TYPE description_version_source AS ENUM ('IDLE', 'CLOSED', 'BEFORE_RESTORE');
 
 -- =====================================================================
 -- MAIN (global) TABLES
@@ -156,11 +157,19 @@ CREATE TABLE workspaces (
     -- words (www, api, admin, ...) are refused by Java.
     slug             text        NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' AND length(slug) BETWEEN 3 AND 40),
     owner_id         uuid        NOT NULL REFERENCES users (id),
-    logo_url         text,                             -- uploaded logo (PNG/JPG, square, >= 128 px, <= 2 MB); the UI shows the first letter when empty
+    logo_updated_at  timestamp,                        -- when the logo (table workspace_logos) was last set; null: no logo, the UI shows the first letter. Also the cache-busting version in the logo URL
     default_role_id  uuid,                             -- WORKSPACE-scope role of new members; the foreign key is added after `roles`
     created_at       timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
-    CHECK (btrim(name) <> '' AND length(name) <= 60),
-    CHECK (length(logo_url) <= 2048)
+    CHECK (btrim(name) <> '' AND length(name) <= 60)
+);
+
+-- The uploaded logo of a workspace: a square PNG or JPG of 128 to 4096 px and at most 2 MB (Java checks
+-- the real content). At most one per workspace. Kept apart from `workspaces`, which is read often.
+CREATE TABLE workspace_logos (
+    workspace_id  uuid        PRIMARY KEY REFERENCES workspaces (id) ON DELETE CASCADE,
+    content_type  text        NOT NULL CHECK (content_type IN ('image/png', 'image/jpeg')),
+    content       bytea       NOT NULL,
+    CHECK (length(content) BETWEEN 1 AND 2097152)
 );
 
 -- Permission catalog: seed data, one list for both scopes. The keys are part of the contract
@@ -425,8 +434,9 @@ CREATE TABLE assignment_events (
 CREATE INDEX idx_assignment_events_issue ON assignment_events (issue_id, created_at DESC);
 
 -- Comments are plain text (the UI shows them as text, never as markup). Replies are one level
--- deep: a reply to a reply is stored under the top-level comment. Comments are not edited or
--- deleted from the UI yet (edited_at is for later).
+-- deep: a reply to a reply is stored under the top-level comment. Only the author edits (edited_at) or deletes.
+-- A top-level comment that has replies is not removed when deleted: Java sets deleted_at and clears the body
+-- (the replies stay readable under "Comment deleted"); any other deleted comment is removed.
 CREATE TABLE issue_comments (
     id                 uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id       uuid        NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -436,16 +446,17 @@ CREATE TABLE issue_comments (
     body               text        NOT NULL,       -- at most 5000 characters (checked in Java)
     created_at         timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
     edited_at          timestamp,
-    CHECK (btrim(body) <> '' AND length(body) <= 5000)
+    deleted_at         timestamp,
+    CHECK ((deleted_at IS NULL AND btrim(body) <> '' AND length(body) <= 5000) OR (deleted_at IS NOT NULL AND body = ''))
 );
 CREATE INDEX idx_issue_comments_issue  ON issue_comments (issue_id, created_at);   -- the comment list of an issue
 -- Needed by the ON DELETE CASCADE above: without it, deleting an issue with many comments
 -- scans the table once per deleted comment.
 CREATE INDEX idx_issue_comments_parent ON issue_comments (parent_comment_id) WHERE parent_comment_id IS NOT NULL;
 
--- Files of an issue. The bytes live in object storage; deleting a row must also delete the
--- object (a cleanup job covers failures). Downloads go through the API (permission check, then a
--- short-lived signed URL), with Content-Disposition: attachment and X-Content-Type-Options: nosniff.
+-- Files of an issue. The bytes live in the database, in attachment_data (the next table), so a row
+-- and its file are written, deleted and backed up together. Downloads go through the API (a
+-- permission check, then the bytes), with Content-Disposition and X-Content-Type-Options: nosniff.
 CREATE TABLE attachments (
     id             uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id   uuid        NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -453,18 +464,59 @@ CREATE TABLE attachments (
     uploaded_by    uuid        REFERENCES users (id) ON DELETE SET NULL,
     file_name      text        NOT NULL,
     content_type   text        NOT NULL,           -- from the allow-list, checked against the real content
-    size_bytes     bigint      NOT NULL CHECK (size_bytes BETWEEN 0 AND 10485760),   -- at most 10 MB
-    storage_key    text        NOT NULL,           -- location in object storage
-    -- true: an image shown inside the description (the document refers to it by id);
-    -- false: a file card above the text. Unreferenced inline images are deleted when the
-    -- description is saved.
+    size_bytes     bigint      NOT NULL CHECK (size_bytes BETWEEN 1 AND 10485760),   -- at most 10 MB
+    -- true: an image shown inside the description (the document refers to it by id, in an
+    -- `image` node with the attribute attachmentId); false: a file card above the text.
+    -- Java deletes inline images the description no longer refers to when it is saved
+    -- (only those older than a few minutes, so a picture that is still being inserted survives).
     is_inline      boolean     NOT NULL DEFAULT false,
     created_at     timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
     CHECK (btrim(file_name) <> '' AND length(file_name) <= 255),
     CHECK (btrim(content_type) <> '' AND length(content_type) <= 255),
-    CHECK (btrim(storage_key) <> '' AND length(storage_key) <= 1024)
+    CHECK (NOT is_inline OR content_type IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp'))
 );
 CREATE INDEX idx_attachments_issue ON attachments (issue_id);
+
+-- The bytes of an attachment, apart from its row so that listing the files of an issue never reads
+-- them. Reached only through the attachment (Java loads the attachment first, with its workspace).
+CREATE TABLE attachment_data (
+    attachment_id  uuid  PRIMARY KEY REFERENCES attachments (id) ON DELETE CASCADE,
+    workspace_id   uuid  NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    content        bytea NOT NULL,
+    CHECK (length(content) BETWEEN 1 AND 10485760)
+);
+
+-- The live text of a description: the updates of the shared document (Yjs, binary), oldest first. Java
+-- only stores and relays them (it cannot read them); a client joining gets all of them, and an editor
+-- now and then replaces the old ones by one update holding the whole state (so the log stays short).
+-- issues.description keeps the checked JSON copy that the REST API reads; Java validates that, never
+-- these bytes. The log of an issue is capped (Java: 16 MB), an update is at most 1 MB.
+CREATE TABLE issue_doc_updates (
+    seq           bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    workspace_id  uuid        NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    issue_id      uuid        NOT NULL REFERENCES issues (id)     ON DELETE CASCADE,
+    content       bytea       NOT NULL,
+    created_at    timestamp   NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    CHECK (length(content) BETWEEN 1 AND 1048576)
+);
+CREATE INDEX idx_issue_doc_updates_issue ON issue_doc_updates (issue_id, seq);
+
+-- The version history of a description: a copy of the JSON text, saved by Java when people stopped typing (IDLE),
+-- when the last editor left (CLOSED) and before a version is restored (BEFORE_RESTORE). Never written when the text
+-- equals the newest version. attachment_ids lists the pictures the copy shows: they are kept while the version is.
+-- Java deletes versions older than the retention (app.limits.description-version-retention).
+CREATE TABLE issue_description_versions (
+    id             uuid                       PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id   uuid                       NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    issue_id       uuid                       NOT NULL REFERENCES issues (id)     ON DELETE CASCADE,
+    content        jsonb                      NOT NULL,
+    attachment_ids uuid[]                     NOT NULL DEFAULT '{}',
+    source         description_version_source NOT NULL,
+    created_by     uuid                       REFERENCES users (id) ON DELETE SET NULL,
+    created_at     timestamp                  NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+);
+CREATE INDEX idx_description_versions_issue ON issue_description_versions (issue_id, created_at DESC);
+CREATE INDEX idx_description_versions_age   ON issue_description_versions (created_at);
 
 -- Saved filters. Permissions are checked when a preset is opened, not stored here.
 -- Preset names do not have to be unique.
@@ -589,7 +641,7 @@ CREATE INDEX idx_section_audit_log ON section_audit_log (section_id, created_at 
 --   FOREACH t IN ARRAY ARRAY[
 --     'roles', 'sections', 'section_key_history', 'section_members', 'statuses', 'categories',
 --     'issues', 'issue_categories', 'issue_assignees', 'assignment_events', 'issue_comments',
---     'attachments', 'presets', 'notifications',
+--     'attachments', 'attachment_data', 'issue_doc_updates', 'issue_description_versions', 'presets', 'notifications',
 --     'workspace_audit_log', 'section_audit_log'
 --   ] LOOP
 --     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);

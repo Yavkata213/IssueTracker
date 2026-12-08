@@ -8,6 +8,7 @@ public enum AuditTargetType {
     SECTION,
     STATUS,
     ISSUE,
+    COMMENT,
     CATEGORY,
     INVITATION
 }

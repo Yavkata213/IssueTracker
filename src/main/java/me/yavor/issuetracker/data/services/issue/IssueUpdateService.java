@@ -7,6 +7,8 @@ import me.yavor.issuetracker.data.entities.issue.Issue;
 import me.yavor.issuetracker.data.entities.issue.IssueAssignee;
 import me.yavor.issuetracker.data.entities.issue.IssueCategory;
 import me.yavor.issuetracker.data.enums.AssignmentEventType;
+import me.yavor.issuetracker.data.enums.AuditTargetType;
+import me.yavor.issuetracker.data.enums.LiveAction;
 import me.yavor.issuetracker.data.enums.PermissionKey;
 import me.yavor.issuetracker.data.repositories.issue.AssignmentEventRepository;
 import me.yavor.issuetracker.data.repositories.issue.IssueAssigneeRepository;
@@ -15,6 +17,8 @@ import me.yavor.issuetracker.data.repositories.issue.IssueRepository;
 import me.yavor.issuetracker.data.repositories.section.CategoryRepository;
 import me.yavor.issuetracker.data.repositories.section.SectionMemberRepository;
 import me.yavor.issuetracker.data.repositories.section.StatusRepository;
+import me.yavor.issuetracker.data.services.attachment.AttachmentService;
+import me.yavor.issuetracker.data.services.live.ChangeNotifier;
 import me.yavor.issuetracker.data.services.section.SectionAccess;
 import me.yavor.issuetracker.data.services.section.SectionPermissions;
 import me.yavor.issuetracker.data.entities.section.Category;
@@ -52,6 +56,8 @@ public class IssueUpdateService {
     private final CategoryRepository categoryRepository;
     private final SectionMemberRepository sectionMemberRepository;
     private final SectionAccess sectionAccess;
+    private final AttachmentService attachmentService;
+    private final ChangeNotifier changeNotifier;
     private final IssueDetails issueDetails;
     private final LockedExecutor lockedExecutor;
     private final JsonMapper jsonMapper;
@@ -66,6 +72,7 @@ public class IssueUpdateService {
         JsonNode description = patch.hasDescription()
                 ? patch.description()
                 : null;
+        Set<UUID> pictureIds = RichTextCheck.imageIds(description);
         Set<UUID> categoryIds = patch.hasCategories()
                 ? patch.categoryIds()
                 : null;
@@ -95,6 +102,10 @@ public class IssueUpdateService {
 
             requireAssigneePermission(access.keys(), userId, assigneeChanges);
 
+            if (patch.hasDescription()) {
+                attachmentService.applyDescriptionPictures(workspaceId, issueId, pictureIds);
+            }
+
             write(issue, patch, title, description);
 
             if (categoryIds != null) {
@@ -109,6 +120,9 @@ public class IssueUpdateService {
             issue.setUpdatedAt(DateUtils.now());
 
             issueRepository.saveAndFlush(issue);
+
+            changeNotifier.changed(workspaceId, sectionId, LiveAction.ISSUE_UPDATED, AuditTargetType.ISSUE, issueId,
+                    userId);
 
             return issueDetails.of(access, issue);
         });

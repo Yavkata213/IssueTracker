@@ -11,6 +11,8 @@ import me.yavor.issuetracker.data.entities.issue.IssueCategory;
 import me.yavor.issuetracker.data.repositories.issue.IssueAssigneeRepository;
 import me.yavor.issuetracker.data.repositories.issue.IssueCategoryRepository;
 import me.yavor.issuetracker.data.repositories.section.SectionMemberRepository;
+import me.yavor.issuetracker.data.services.attachment.AttachmentService;
+import me.yavor.issuetracker.data.services.comment.IssueCommentService;
 import me.yavor.issuetracker.data.services.section.SectionCategoryService;
 import me.yavor.issuetracker.data.services.section.SectionPermissions;
 import me.yavor.issuetracker.data.services.section.SectionStatusService;
@@ -33,6 +35,8 @@ class IssueDetails {
     private final SectionMemberRepository sectionMemberRepository;
     private final SectionStatusService sectionStatusService;
     private final SectionCategoryService sectionCategoryService;
+    private final AttachmentService attachmentService;
+    private final IssueCommentService issueCommentService;
     private final IssueMapper issueMapper;
 
     IssueDetailResponse of(SectionPermissions access, Issue issue) {
@@ -71,7 +75,8 @@ class IssueDetails {
 
         return new IssueDetailResponse(issueMapper.toResponse(issue), SectionResponse.of(access.section()),
                 access.keys().stream().sorted().toList(), sectionStatusService.list(workspaceId, sectionId),
-                categories, categoryIds, assignable, assigneeIds, users.get(issue.getCreatedBy()), List.of(),
-                List.of(), List.of());
+                categories, categoryIds, assignable, assigneeIds, users.get(issue.getCreatedBy()),
+                attachmentService.list(workspaceId, sectionId, issue.getId()),
+                issueCommentService.list(workspaceId, issue.getId()), List.of());
     }
 }

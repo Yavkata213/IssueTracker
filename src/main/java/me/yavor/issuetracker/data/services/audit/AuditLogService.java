@@ -8,6 +8,7 @@ import me.yavor.issuetracker.data.enums.SectionAuditAction;
 import me.yavor.issuetracker.data.enums.WorkspaceAuditAction;
 import me.yavor.issuetracker.data.repositories.section.SectionAuditLogRepository;
 import me.yavor.issuetracker.data.repositories.workspace.WorkspaceAuditLogRepository;
+import me.yavor.issuetracker.data.services.live.ChangeNotifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +26,7 @@ import java.util.UUID;
 public class AuditLogService {
     private final WorkspaceAuditLogRepository workspaceAuditLogRepository;
     private final SectionAuditLogRepository sectionAuditLogRepository;
+    private final ChangeNotifier changeNotifier;
     private final JsonMapper jsonMapper;
 
     /** Records a workspace-level event without details. See the longer form. */
@@ -89,6 +91,8 @@ public class AuditLogService {
         entry.setNewValue(asJson(newValue));
 
         sectionAuditLogRepository.save(entry);
+
+        changeNotifier.changed(workspaceId, sectionId, action.value(), entityType, entityId, actorId);
     }
 
     private String asJson(Object value) {

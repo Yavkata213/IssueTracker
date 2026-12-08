@@ -142,7 +142,9 @@ class WorkspaceSettingsFlowTest {
     void removingTheLogoClearsItAndIsAudited() throws Exception {
         TestPerson owner = app.newPerson("Olivia Owner");
         UUID workspaceId = app.createWorkspace(owner);
-        jdbc.update("update workspaces set logo_url = 'https://files.example.test/logo.png' where id = ?", workspaceId);
+        jdbc.update("insert into workspace_logos (workspace_id, content_type, content) values (?, 'image/png', ?)",
+                workspaceId, new byte[]{1, 2, 3});
+        jdbc.update("update workspaces set logo_updated_at = now() at time zone 'utc' where id = ?", workspaceId);
         String slug = jdbc.queryForObject("select slug from workspaces where id = ?", String.class, workspaceId);
 
         Map<String, Object> body = new HashMap<>(general("Test workspace", slug, app.roleId(workspaceId, "Member")));
@@ -151,6 +153,8 @@ class WorkspaceSettingsFlowTest {
 
         assertEquals(200, updated.status());
         assertTrue(updated.body().get("logoUrl").isNull());
+        assertEquals(0, jdbc.queryForObject("select count(*) from workspace_logos where workspace_id = ?", Integer.class,
+                workspaceId));
         assertEquals(1, auditCount(workspaceId, "workspace.updated"));
     }
 
